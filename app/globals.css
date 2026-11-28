@@ -817,7 +817,7 @@ label.btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .bl-check input { width: 22px; height: 22px; flex: none; }
 .bl-controls .btn { min-height: 48px; display: inline-flex; align-items: center; }
 .bl-page { display: grid; justify-content: start; background: #fff; color: #000; margin: 0 0 18px; padding: 12px; border: 1px solid var(--rule); overflow-x: auto; }
-.bl-label { box-sizing: border-box; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 2px; padding: .06in .12in; text-align: center; outline: 1px dashed #b7c2c9; outline-offset: -1px; background: #fff; color: #000; }
+.bl-label { box-sizing: border-box; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 2px; padding: .06in var(--bl-pad, .12in); text-align: center; outline: 1px dashed #b7c2c9; outline-offset: -1px; background: #fff; color: #000; }
 .bl-blank { outline-style: dotted; background: repeating-linear-gradient(135deg, #fff 0 8px, #eef1f3 8px 9px); }
 .bl-code { font: 700 .2in/1 var(--mono); letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: clip; }
 .bl-bars { display: block; min-height: 0; }
@@ -825,10 +825,23 @@ label.btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .bl-line { font: 400 .095in/1.1 var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bl-shipping .bl-code { font-size: .36in; }
 .bl-shipping .bl-line { font-size: .14in; }
-.bl-shipping .bl-label { padding: .12in .2in; gap: 6px; }
+.bl-shipping .bl-label { padding: .12in var(--bl-pad, .2in); gap: 6px; }
 .bl-plain .bl-code { font-size: .26in; }
 .bl-plain .bl-line { font-size: .11in; }
 .bl-plain .bl-label { outline: 1px dashed #000; }
+/* A QR code sits at the left with the words beside it; with both, the bar code goes between the code and its line. */
+.bl-has-qr { grid-template-rows: minmax(0, 1fr); grid-template-columns: auto minmax(0, 1fr); align-items: center; text-align: left; }
+.bl-qr { display: block; flex: none; }
+.bl-qr svg { display: block; width: 100%; height: 100%; }
+.bl-text { display: grid; grid-template-rows: auto auto; gap: 3px; min-width: 0; align-content: center; }
+.bl-has-qr .bl-code { white-space: normal; overflow-wrap: anywhere; line-height: 1.05; }
+.bl-has-qr:not(.bl-both) .bl-line { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+.bl-both .bl-text { grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; text-align: center; }
+.bl-has-qr.bl-long .bl-code { font-size: .14in; }
+.bl-shipping .bl-has-qr.bl-long .bl-code { font-size: .24in; }
+.bl-plain .bl-has-qr.bl-long .bl-code { font-size: .18in; }
+.bl-keep { align-items: center; }
+.bl-fine { margin: 0; padding: 10px 12px; border-left: 4px solid var(--hold); background: var(--hold-bg); color: var(--hold); }
 @media print {
   html, body { background: #fff !important; }
   .bl-controls { display: none; }

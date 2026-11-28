@@ -5,6 +5,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { TYPE_CATEGORY } from "./foundation";
 import { counterLines, IMPORT_LIMIT, okEmail, refundFor, runningLow, stillOut, toE164, zipRows, type LowLine } from "./operations";
 import { LABELS_KEY, MAX_FLAT_CENTS, MAX_MARKUP_BPS, readLabels } from "./labels";
+import { HOUSE } from "./bin-labels";
+import { saveLabelStyles } from "./bin-labels-server";
 import { buildIndex, linkUpc, readPartPhoto } from "./lookup-server";
 import { hashPassword, passwordProblem } from "./passwords";
 import { env, setConfig } from "./server";
@@ -490,6 +492,11 @@ export async function runOps(action: string, a: Payload, db: SupabaseClient): Pr
       const next = { on: a.on === true, markup_bps: bps as number, flat_cents: flat as number };
       await setConfig(db, LABELS_KEY, next);
       return { labels: next };
+    }
+
+    // Bar code, QR code or both on the back office's own printed labels --------------------------
+    case "labels.style.save": {
+      return { styles: await saveLabelStyles(db, HOUSE, a.styles) };
     }
 
     case "label.void": {

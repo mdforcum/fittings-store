@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import BinLabelSheet from "@/components/BinLabelSheet";
-import { loadBinLabels } from "@/lib/bin-labels-server";
+import { loadBinLabels, loadLabelStyles, loadPartLabels } from "@/lib/bin-labels-server";
 import { currentDealer } from "@/lib/dealer-session";
 import { adminDb } from "@/lib/server";
 
@@ -23,6 +23,17 @@ export default async function DealerLabelsPage() {
   // Only this dealer's own locations: never another shop's shelves.
   const lo = await db.from("fittings_locations").select("id").eq("dealer_id", s.dealer.id).eq("kind", "store");
   const mine = ((lo.data ?? []) as Array<{ id: string }>).map((l) => l.id);
-  const data = await loadBinLabels(db, mine);
-  return <BinLabelSheet labels={data.labels} tops={data.tops} problem={data.problem} back={{ href: "/dealer#layout", text: "Back to the dealer page" }} />;
+  // Part labels cover the parts on this dealer's own shelves. The usual code style is the dealer's own choice.
+  const [data, parts, styles] = await Promise.all([loadBinLabels(db, mine), loadPartLabels(db, mine), loadLabelStyles(db, s.dealer.id)]);
+  return (
+    <BinLabelSheet
+      labels={data.labels}
+      parts={parts}
+      tops={data.tops}
+      problem={data.problem}
+      styles={styles}
+      save={{ url: "/api/dealer", allowed: s.user.role === "manager" }}
+      back={{ href: "/dealer#layout", text: "Back to the dealer page" }}
+    />
+  );
 }

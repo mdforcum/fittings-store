@@ -3,6 +3,7 @@
 import { sameOrigin } from "@/lib/auth";
 import { currentDealer, dealerSignIn, dealerSignOut, type DealerSession } from "@/lib/dealer-session";
 import type { ShipFrom } from "@/lib/admin-types";
+import { saveLabelStyles } from "@/lib/bin-labels-server";
 import { LABELS_KEY, QUOTE_MINUTES, labelCharge, packageGuess, parcelFrom, quoteKey, readLabels, readQuote, signQuote, type PartShipping } from "@/lib/labels";
 import { DEALER_REFRESH_KEY, IMPORT_LIMIT, locationShipFrom, readDealerRefresh, runningLow, type LowLine } from "@/lib/operations";
 import { buildIndex, readPartPhoto } from "@/lib/lookup-server";
@@ -440,6 +441,16 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     if (r.error) return bad("The shop rules aren't set up yet.");
     await logEvent(db, s, "rules", { detail: { ship_check: mode, count_hold_over: hold } });
     return json({ ok: true, data: await load(db, s) });
+  }
+
+  // A manager sets the shop's usual printed code: bar code, QR code or both ------------
+  if (action === "labels.style.save") {
+    if (s.user.role !== "manager") return bad("Only a manager can change the shop's usual labels. You can still pick a style for this print.", 403);
+    try {
+      return json({ ok: true, result: { styles: await saveLabelStyles(db, s.dealer.id, a.styles) } });
+    } catch {
+      return bad("That choice didn't save. Try again.");
+    }
   }
 
   // A manager answers a held count -----------------------------------------------------

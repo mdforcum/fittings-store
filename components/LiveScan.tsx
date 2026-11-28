@@ -98,7 +98,7 @@ export default function LiveScan({ onCode, onClose }: { onCode: (code: string) =
         </div>
       )}
       <p className="hint" role="status">
-        {error ? "" : last ? `Read ${last}. Hold the next label in the box.` : ready ? "Hold a bar code or bin label in the box. It reads on its own." : "Starting the camera…"}
+        {error ? "" : last ? `Read ${last}. Hold the next label in the box.` : ready ? "Hold a bar code, QR code or bin label in the box. It reads on its own." : "Starting the camera…"}
       </p>
       <button type="button" className="btn ghost" onClick={onClose}>
         {error ? "Close" : "Stop camera"}
