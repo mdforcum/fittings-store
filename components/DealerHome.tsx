@@ -6,18 +6,38 @@ import type { PortalData, PortalEvent } from "@/app/api/dealer/route";
 import { MODE_LABEL, checkStep, eventText, type ShipCheckMode } from "@/lib/roles";
 import { dealerNeeds, waited } from "@/lib/home";
 import type { LowLine } from "@/lib/operations";
+import { MAX_IDLE_MINUTES } from "@/lib/pins";
+import DealerPins from "./DealerPins";
 import InstallHint from "./InstallHint";
 
 type Reply = { ok: boolean; message?: string; data?: PortalData; result?: Record<string, unknown> };
 type Call = (body: Record<string, unknown>) => Promise<Reply>;
 type View = "open" | "done" | "stock";
 
-export default function DealerHome({ data, call, go, reload, onData }: { data: PortalData; call: Call; go: (v: View) => void; reload: () => Promise<void>; onData: (d: PortalData) => void }) {
+export default function DealerHome({
+  data,
+  call,
+  go,
+  reload,
+  onData,
+  shared,
+  setShared,
+}: {
+  data: PortalData;
+  call: Call;
+  go: (v: View) => void;
+  reload: () => Promise<void>;
+  onData: (d: PortalData) => void;
+  /** This device is a shared scanner, and the switch that says so. */
+  shared: boolean;
+  setShared: (on: boolean) => void;
+}) {
   const manager = data.me.role === "manager";
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
   const [acting, setActing] = useState("");
   const [mode, setMode] = useState<ShipCheckMode>(data.rules.ship_check);
   const [hold, setHold] = useState(String(data.rules.count_hold_over));
+  const [idle, setIdle] = useState(String(data.pins.idle_minutes));
   const [events, setEvents] = useState<PortalEvent[] | null>(null);
 
   async function act(key: string, body: Record<string, unknown>, okText: string) {
@@ -183,6 +203,7 @@ export default function DealerHome({ data, call, go, reload, onData }: { data: P
           </ul>
         </section>
       )}
+      {data.pins.ready && <DealerPins data={data} call={call} onData={onData} shared={shared} setShared={setShared} />}
       {data.rules.ready && manager && (
         <section aria-labelledby="dh-rules">
           <h2 id="dh-rules">Shop rules</h2>
@@ -192,7 +213,13 @@ export default function DealerHome({ data, call, go, reload, onData }: { data: P
               e.preventDefault();
               const n = Number.parseInt(hold, 10);
               if (!Number.isInteger(n) || n < 0) return setNote({ text: "Enter a whole number, 0 or more.", bad: true });
-              void act("rules", { action: "rules.save", ship_check: mode, count_hold_over: n }, "Shop rules saved.");
+              const body: Record<string, unknown> = { action: "rules.save", ship_check: mode, count_hold_over: n };
+              if (data.pins.ready) {
+                const m = Number.parseInt(idle, 10);
+                if (!Number.isInteger(m) || m < 0 || m > MAX_IDLE_MINUTES) return setNote({ text: `Enter the idle minutes as a whole number from 0 to ${MAX_IDLE_MINUTES}.`, bad: true });
+                body.shared_idle_minutes = m;
+              }
+              void act("rules", body, "Shop rules saved.");
             }}
           >
             <label htmlFor="dh-mode">
@@ -214,6 +241,15 @@ export default function DealerHome({ data, call, go, reload, onData }: { data: P
               <input id="dh-hold" inputMode="numeric" autoComplete="off" value={hold} onChange={(e) => setHold(e.target.value.replace(/\D/g, ""))} />
             </label>
             <p className="hint">Set it to 0 and every change a worker makes waits. A manager&apos;s own counts never wait.</p>
+            {data.pins.ready && (
+              <>
+                <label htmlFor="dh-idle">
+                  A shared scanner asks who is using it after this many minutes without a tap
+                  <input id="dh-idle" inputMode="numeric" autoComplete="off" value={idle} onChange={(e) => setIdle(e.target.value.replace(/\D/g, ""))} />
+                </label>
+                <p className="hint">Set it to 0 and it never asks. This only applies to devices marked as a shared scanner.</p>
+              </>
+            )}
             <button type="submit" className="btn" disabled={!!acting}>
               {acting === "rules" ? "Saving…" : "Save shop rules"}
             </button>

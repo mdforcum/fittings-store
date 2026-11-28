@@ -371,7 +371,8 @@ export async function runOps(action: string, a: Payload, db: SupabaseClient): Pr
       const roles = rows.length ? rows.every((u) => "role" in u) : !(await db.from("fittings_dealer_users").select("role").limit(1)).error;
       return {
         roles,
-        users: rows.map((u) => ({ id: u.id, email: u.email, name: u.name, disabled: u.disabled, created_at: u.created_at, last_login_at: u.last_login_at, role: readRole(u.role) })),
+        // Whether a scanner PIN is set (supabase/add-dealer-pins.sql); the PIN itself never leaves the database.
+        users: rows.map((u) => ({ id: u.id, email: u.email, name: u.name, disabled: u.disabled, created_at: u.created_at, last_login_at: u.last_login_at, role: readRole(u.role), has_pin: typeof u.pin_hash === "string" && u.pin_hash !== "" })),
       };
     }
 

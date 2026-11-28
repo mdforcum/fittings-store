@@ -408,7 +408,7 @@ function DealerContacts({ dealer, data, act, say }: { dealer: Dealer; data: Admi
   );
 }
 
-type DealerLogin = { id: string; email: string; name: string; disabled: boolean; last_login_at: string | null; role: "manager" | "worker" };
+type DealerLogin = { id: string; email: string; name: string; disabled: boolean; last_login_at: string | null; role: "manager" | "worker"; has_pin?: boolean };
 
 /** People at a dealer who can sign in to the dealer page to see and ship their orders. */
 function DealerLogins({ dealer, act, say }: { dealer: Dealer; act: Act; say: Say }) {
@@ -461,7 +461,8 @@ function DealerLogins({ dealer, act, say }: { dealer: Dealer; act: Act; say: Say
       <h3>Dealer page logins</h3>
       <p className="hint">
         People at {dealer.name} sign in at <span className="mono">/dealer</span> to see orders to pull, print pick lists and mark them shipped. Give
-        each person their own login, so the record shows who did what.
+        each person their own login, so the record shows who did what. On a shared scanner, each person sets a PIN on the dealer page and taps{" "}
+        <b>Switch person</b> to take over. Resetting a password, making someone a manager or turning a login off clears that person&apos;s PIN.
       </p>
       {roles && (
         <p className="hint">
@@ -484,6 +485,7 @@ function DealerLogins({ dealer, act, say }: { dealer: Dealer; act: Act; say: Say
                   <span className="mono">{u.email}</span>
                 </span>
                 <span className={`pill ${u.disabled ? "muted" : "ok"}`}>{u.disabled ? "Off" : u.last_login_at ? "Signed in before" : "Not signed in yet"}</span>
+                {u.has_pin && <span className="pill muted">Has a scanner PIN</span>}
                 {roles && (
                   <select aria-label={`Role for ${u.name || u.email}`} value={u.role} onChange={(e) => setRole(u, e.target.value)}>
                     <option value="manager">Manager</option>

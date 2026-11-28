@@ -6,8 +6,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PortalData, PortalOrder, PortalQuote } from "@/app/api/dealer/route";
 import { money } from "@/lib/catalog";
 import { DEALER_REFRESH_MINUTES } from "@/lib/operations";
+import { LOCKED_KEY, SHARED_KEY, idleDue } from "@/lib/pins";
 import { OVERRIDE_MIN, checkStep, type DealerRules, type Role } from "@/lib/roles";
 import DealerHome from "./DealerHome";
+import DealerSwitch from "./DealerSwitch";
 import DealerPull, { forgetPullData } from "./DealerPull";
 import DealerStock from "./DealerStock";
 import { KIND_LABEL, monthName, monthOf, totals, type SettlementRow } from "@/lib/settlements";
@@ -18,6 +20,9 @@ type Reply = { ok: boolean; message?: string; data?: PortalData; result?: Record
 
 const DEALER_VIEWS = ["home", "open", "done", "stock", "statement", "layout"] as const;
 type DealerView = (typeof DEALER_VIEWS)[number];
+
+/** How often a shared scanner looks at the clock to see whether it has sat idle. */
+const IDLE_LOOK_MS = 10_000;
 
 async function call(body: Record<string, unknown>): Promise<Reply> {
   try {
@@ -563,8 +568,73 @@ export default function DealerPortal() {
   }, [load, minutes]);
   const [checking, setChecking] = useState(false);
 
+  // A shared scanner: anyone can hand it over with a PIN, and after sitting idle it asks who is
+  // using it. Both choices live on the device, so a worker's own phone is never asked.
+  const [switching, setSwitching] = useState(false);
+  const [shared, setSharedState] = useState(false);
+  const [locked, setLockedState] = useState(false);
+  const setShared = useCallback((on: boolean) => {
+    setSharedState(on);
+    try {
+      if (on) window.localStorage.setItem(SHARED_KEY, "1");
+      else window.localStorage.removeItem(SHARED_KEY);
+    } catch {}
+  }, []);
+  const setLocked = useCallback((on: boolean) => {
+    setLockedState(on);
+    try {
+      if (on) window.localStorage.setItem(LOCKED_KEY, "1");
+      else window.localStorage.removeItem(LOCKED_KEY);
+    } catch {}
+  }, []);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        setSharedState(window.localStorage.getItem(SHARED_KEY) === "1");
+        setLockedState(window.localStorage.getItem(LOCKED_KEY) === "1");
+      } catch {}
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+  const idleMinutes = data?.pins?.ready ? data.pins.idle_minutes : 0;
+  const watching = state === "in" && shared && idleMinutes > 0 && !locked;
+  useEffect(() => {
+    if (!watching) return;
+    let last = Date.now();
+    const touch = () => {
+      last = Date.now();
+    };
+    const look = () => {
+      if (idleDue(last, Date.now(), idleMinutes)) setLocked(true);
+    };
+    const events = ["pointerdown", "keydown", "scroll"] as const;
+    for (const e of events) window.addEventListener(e, touch, { passive: true, capture: true });
+    document.addEventListener("visibilitychange", look);
+    const every = setInterval(look, IDLE_LOOK_MS);
+    return () => {
+      for (const e of events) window.removeEventListener(e, touch, { capture: true });
+      document.removeEventListener("visibilitychange", look);
+      clearInterval(every);
+    };
+  }, [watching, idleMinutes, setLocked]);
+  // While the question is up, nothing behind it can be tapped or tabbed to.
+  const page = useRef<HTMLElement>(null);
+  const covered = state === "in" && !!data?.pins?.ready && (switching || locked);
+  useEffect(() => {
+    page.current?.toggleAttribute("inert", covered);
+  }, [covered]);
+
   if (state === "loading") return <main className="center portal"><p>Loading your orders…</p></main>;
-  if (state === "out") return <SignIn onIn={() => void load()} />;
+  if (state === "out")
+    return (
+      <SignIn
+        onIn={() => {
+          // A password sign-in answers "who's using this?" by itself.
+          setLocked(false);
+          void load();
+        }}
+      />
+    );
   if (state === "error" || !data)
     return (
       <main className="center portal">
@@ -579,18 +649,33 @@ export default function DealerPortal() {
   const done = data.orders.filter((o) => !open.includes(o));
   const list = view === "open" ? open : done;
 
+  const signOut = async () => {
+    await call({ action: "logout" });
+    forgetPullData();
+    setSwitching(false);
+    setLocked(false);
+    setState("out");
+  };
+
   return (
-    <main className="wrap portal">
+    <>
+    <main className="wrap portal" ref={page}>
       <header className="po-top">
         <div>
           <p className="eyebrow">Dealer orders</p>
           <h1>{data.dealer.name}</h1>
           <p className="hint po-who">
             Signed in as {data.me.name}
-            {data.rules.ready ? ` (${data.me.role})` : ""}. Not you? Sign out and sign in as yourself, so the record is right.
+            {data.rules.ready ? ` (${data.me.role})` : ""}.{" "}
+            {data.pins.ready ? "Not you? Tap Switch person, so the record is right." : "Not you? Sign out and sign in as yourself, so the record is right."}
           </p>
         </div>
         <div className="po-top-actions">
+          {data.pins.ready && (
+            <button type="button" className="btn ghost" onClick={() => setSwitching(true)}>
+              Switch person
+            </button>
+          )}
           <button
             type="button"
             className="btn ghost"
@@ -616,15 +701,7 @@ export default function DealerPortal() {
           >
             Print pick list
           </button>
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={async () => {
-              await call({ action: "logout" });
-              forgetPullData();
-              setState("out");
-            }}
-          >
+          <button type="button" className="btn ghost" onClick={() => void signOut()}>
             Sign out
           </button>
         </div>
@@ -667,7 +744,7 @@ export default function DealerPortal() {
         </div>
       )}
       {view === "home" ? (
-        <DealerHome data={data} call={call} go={setView} reload={load} onData={setData} />
+        <DealerHome data={data} call={call} go={setView} reload={load} onData={setData} shared={shared} setShared={setShared} />
       ) : view === "layout" ? (
         <SpaceMapper scope="dealer" say={say} />
       ) : view === "stock" ? (
@@ -723,5 +800,22 @@ export default function DealerPortal() {
       </p>
       <Toast toast={toast} clear={clearToast} />
     </main>
+      {covered && (
+        <DealerSwitch
+          people={data.pins.people}
+          locked={locked}
+          call={call}
+          onClose={() => setSwitching(false)}
+          onSignOut={() => void signOut()}
+          onSwitched={(next, name) => {
+            setData(next);
+            setMessage("");
+            setSwitching(false);
+            setLocked(false);
+            say(`Signed in as ${name}.`);
+          }}
+        />
+      )}
+    </>
   );
 }

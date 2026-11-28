@@ -1,7 +1,8 @@
 // The dealer portal's API: a dealer signs in with its own login and sees only
 // orders with parts on its shelves, its pick lists and its statements.
 import { sameOrigin } from "@/lib/auth";
-import { currentDealer, dealerSignIn, dealerSignOut, type DealerSession } from "@/lib/dealer-session";
+import { currentDealer, dealerClearPin, dealerPinSwitch, dealerSetPin, dealerSignIn, dealerSignOut, type DealerSession } from "@/lib/dealer-session";
+import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "@/lib/pins";
 import type { ShipFrom } from "@/lib/admin-types";
 import { saveLabelStyles } from "@/lib/bin-labels-server";
 import { LABELS_KEY, QUOTE_MINUTES, labelCharge, packageGuess, parcelFrom, quoteKey, readLabels, readQuote, signQuote, type PartShipping } from "@/lib/labels";
@@ -91,16 +92,24 @@ export type PortalData = {
   waiting: PortalWaiting[];
   /** Check-offs are saved (supabase/add-pull-marks.sql has run); otherwise they last only on this screen. */
   pull_ready: boolean;
+  /** PIN switching on a shared scanner (supabase/add-dealer-pins.sql): who can take over, and when an idle scanner asks. */
+  pins: { ready: boolean; idle_minutes: number; people: Person[] };
 };
 
 async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
-  const [lo, st, lab, every, dl] = await Promise.all([
+  const [lo, st, lab, every, dl, pp] = await Promise.all([
     db.from("fittings_locations").select("id, name, code").eq("dealer_id", s.dealer.id).eq("kind", "store").order("sort"),
     db.from("fittings_settings").select("email").eq("id", 1).maybeSingle(),
     getConfig<unknown>(db, LABELS_KEY),
     getConfig<unknown>(db, DEALER_REFRESH_KEY),
     db.from("fittings_dealers").select("*").eq("id", s.dealer.id).maybeSingle(),
+    db.from("fittings_dealer_users").select("*").eq("dealer_id", s.dealer.id).limit(500),
   ]);
+  // Only names, roles and whether a PIN is set ever leave the server.
+  const peopleRows = (pp.error ? [] : (pp.data ?? [])) as Array<Record<string, unknown>>;
+  const dealerRow = dl.error ? null : (dl.data as Record<string, unknown> | null);
+  const pinsOn = pinsReady(peopleRows) && !!dealerRow && "shared_idle_minutes" in dealerRow;
+  const pins: PortalData["pins"] = { ready: pinsOn, idle_minutes: pinsOn ? readIdle(dealerRow?.shared_idle_minutes) : 0, people: pinsOn ? readPeople(peopleRows, s.user.id, Date.now()) : [] };
   const locations = (lo.data ?? []) as PortalData["locations"];
   const mine = locations.map((l) => l.id);
   // Second checks and held counts came with supabase/add-dealer-roles.sql; without it there are no rules.
@@ -140,6 +149,7 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
     rules,
     waiting,
     pull_ready: false,
+    pins,
   };
   if (!mine.length) return base;
   const al = await db.from("fittings_allocations").select("order_id, product_id, location_id, qty").in("location_id", mine).limit(5000);
@@ -437,9 +447,41 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     const hold = typeof a.count_hold_over === "number" && Number.isInteger(a.count_hold_over) ? a.count_hold_over : -1;
     if (!mode) return bad("Pick how orders are checked.");
     if (hold < 0 || hold > 100000) return bad("Enter a whole number, 0 or more.");
-    const r = await db.from("fittings_dealers").update({ ship_check: mode, count_hold_over: hold }).eq("id", s.dealer.id);
+    // How long a shared scanner sits idle before it asks who is using it (supabase/add-dealer-pins.sql). Left alone when not sent.
+    const change: Record<string, unknown> = { ship_check: mode, count_hold_over: hold };
+    if (a.shared_idle_minutes !== undefined) {
+      const idle = typeof a.shared_idle_minutes === "number" && Number.isInteger(a.shared_idle_minutes) ? a.shared_idle_minutes : -1;
+      if (idle < 0 || idle > MAX_IDLE_MINUTES) return bad(`Enter the idle minutes as a whole number from 0 to ${MAX_IDLE_MINUTES}.`);
+      change.shared_idle_minutes = idle;
+    }
+    const r = await db.from("fittings_dealers").update(change).eq("id", s.dealer.id);
     if (r.error) return bad("The shop rules aren't set up yet.");
-    await logEvent(db, s, "rules", { detail: { ship_check: mode, count_hold_over: hold } });
+    await logEvent(db, s, "rules", { detail: change });
+    return json({ ok: true, data: await load(db, s) });
+  }
+
+  // PIN switching on a shared scanner ---------------------------------------------------
+  if (action === "pin.switch") {
+    if (!isId(a.user_id)) return bad("Pick who is using this.");
+    const r = await dealerPinSwitch(db, s, a.user_id, typeof a.pin === "string" ? a.pin.slice(0, 16) : "");
+    if (!r.ok) {
+      if (r.lockedName) await logEvent(db, s, "pin_locked", { detail: { target: r.lockedName } });
+      return bad(r.message, r.status);
+    }
+    const next: DealerSession = { user: r.user, dealer: s.dealer };
+    await logEvent(db, next, "switched", { detail: { from: r.from } });
+    return json({ ok: true, data: await load(db, next) });
+  }
+  if (action === "pin.set") {
+    const problem = await dealerSetPin(db, s, typeof a.password === "string" ? a.password.slice(0, 200) : "", typeof a.pin === "string" ? a.pin.slice(0, 16) : "");
+    if (problem) return bad(problem);
+    await logEvent(db, s, "pin_set");
+    return json({ ok: true, data: await load(db, s) });
+  }
+  if (action === "pin.clear") {
+    const r = await dealerClearPin(db, s, isId(a.user_id) ? a.user_id : s.user.id);
+    if ("problem" in r) return bad(r.problem, r.status);
+    await logEvent(db, s, "pin_cleared", { detail: { whose: r.whose } });
     return json({ ok: true, data: await load(db, s) });
   }
 

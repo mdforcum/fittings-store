@@ -124,6 +124,14 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} sold ${String(d.qty ?? 1)} of ${part} at the counter`;
     case "rules":
       return `${who} changed the shop rules`;
+    case "switched":
+      return d.from && d.from !== who ? `${who} took over from ${String(d.from)} with a PIN` : `${who} carried on with a PIN`;
+    case "pin_set":
+      return `${who} set a PIN`;
+    case "pin_cleared":
+      return d.whose && d.whose !== who ? `${who} cleared ${String(d.whose)}'s PIN` : `${who} removed their PIN`;
+    case "pin_locked":
+      return `${String(d.target ?? "Someone")}'s PIN was locked after too many wrong tries, while ${who} was signed in`;
     default:
       return `${who}: ${e.action}`;
   }
