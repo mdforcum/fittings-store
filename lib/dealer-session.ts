@@ -11,7 +11,7 @@ import { env } from "./server";
 const COOKIE = "fittings_dealer";
 const MAX_AGE_S = 60 * 60 * 24 * 14;
 
-export type DealerUser = { id: string; dealer_id: string; email: string; name: string; role: Role };
+export type DealerUser = { id: string; dealer_id: string; email: string; name: string; role: Role; /** An owner also manages the dealership's logins (supabase/add-dealer-owners.sql). */ owner: boolean };
 export type DealerSession = { user: DealerUser; dealer: { id: string; name: string; slug: string } };
 
 function key(): Buffer | null {
@@ -29,7 +29,19 @@ type UserRow = Omit<DealerUser, "role"> & {
   pin_hash?: string | null;
   pin_failed?: number;
   pin_locked_until?: string | null;
+  is_owner?: boolean;
+  sessions_end_at?: string | null;
 };
+
+/**
+ * True when a session that will end at `expires` began before this login was
+ * last turned off. Turning a login off ends its sessions for good; turning it
+ * back on asks for a fresh sign-in (supabase/add-dealer-owners.sql).
+ */
+function endedByTurnOff(user: UserRow, expires: number): boolean {
+  const cut = user.sessions_end_at ? Date.parse(user.sessions_end_at) : Number.NaN;
+  return Number.isFinite(cut) && expires - MAX_AGE_S * 1000 <= cut;
+}
 
 async function userById(db: SupabaseClient, id: string): Promise<UserRow | null> {
   const r = await db.from("fittings_dealer_users").select("*").eq("id", id).maybeSingle();
@@ -44,9 +56,10 @@ export async function currentDealer(db: SupabaseClient): Promise<DealerSession |
   if (!t) return null;
   const user = await userById(db, t.userId);
   if (!user || user.disabled || !tokenSigned(token, passwordTag(user.password_hash), k)) return null;
+  if (endedByTurnOff(user, t.expires)) return null;
   const d = await db.from("fittings_dealers").select("id, name, slug").eq("id", user.dealer_id).maybeSingle();
   if (d.error || !d.data) return null;
-  return { user: { id: user.id, dealer_id: user.dealer_id, email: user.email, name: user.name, role: readRole(user.role) }, dealer: d.data as DealerSession["dealer"] };
+  return { user: { id: user.id, dealer_id: user.dealer_id, email: user.email, name: user.name, role: readRole(user.role), owner: user.is_owner === true }, dealer: d.data as DealerSession["dealer"] };
 }
 
 /** Checks the password; on success sets the cookie. Returns plain words when it fails. */
@@ -109,6 +122,9 @@ export async function dealerPinSwitch(db: SupabaseClient, s: DealerSession, targ
   if (!("pin_hash" in target)) return { ok: false, message: PINS_NOT_SET_UP, status: 400 };
   const who = nameOf(target);
   if (!target.pin_hash) return { ok: false, message: `${who} has no PIN yet. Sign out, sign in with the email and password, then set one on Home.`, status: 400 };
+  // A PIN rides on this device's sign-in. If the person was turned off and on since then, that
+  // sign-in is too old for them: they sign in once with their password, here or on any device.
+  if (endedByTurnOff(target, t.expires)) return { ok: false, message: `${who}'s login was turned off and on since this device was signed in. Sign out, then sign in as ${who} with the email and password once.`, status: 400 };
   const left = minutesLeft(target.pin_locked_until, now);
   const lockedSay = (m: number) => `Too many wrong PINs for ${who}. Wait ${m} minute${m === 1 ? "" : "s"}, or sign out and sign in with the email and password.`;
   if (left) return { ok: false, message: lockedSay(left), status: 429 };
@@ -136,7 +152,7 @@ export async function dealerPinSwitch(db: SupabaseClient, s: DealerSession, targ
   });
   return {
     ok: true,
-    user: { id: target.id, dealer_id: target.dealer_id, email: target.email, name: target.name, role: readRole(target.role) },
+    user: { id: target.id, dealer_id: target.dealer_id, email: target.email, name: target.name, role: readRole(target.role), owner: target.is_owner === true },
     from: s.user.name || s.user.email,
   };
 }

@@ -408,7 +408,7 @@ function DealerContacts({ dealer, data, act, say }: { dealer: Dealer; data: Admi
   );
 }
 
-type DealerLogin = { id: string; email: string; name: string; disabled: boolean; last_login_at: string | null; role: "manager" | "worker"; has_pin?: boolean };
+type DealerLogin = { id: string; email: string; name: string; disabled: boolean; last_login_at: string | null; role: "manager" | "worker"; has_pin?: boolean; owner?: boolean };
 
 /** People at a dealer who can sign in to the dealer page to see and ship their orders. */
 function DealerLogins({ dealer, act, say }: { dealer: Dealer; act: Act; say: Say }) {
@@ -417,12 +417,15 @@ function DealerLogins({ dealer, act, say }: { dealer: Dealer; act: Act; say: Say
   const [busy, setBusy] = useState(false);
   // Roles show once supabase/add-dealer-roles.sql has run.
   const [roles, setRoles] = useState(false);
+  // Owners came with supabase/add-dealer-owners.sql.
+  const [owners, setOwners] = useState(false);
   async function load() {
     const r = await act("dealer_user.list", { dealer_id: dealer.id });
     if (!r) return;
     const list = (r.users as DealerLogin[]) ?? [];
     setUsers(list);
     setRoles(r.roles === true);
+    setOwners(r.owners === true);
     // The first login at a dealer should be a manager: someone has to approve counts and set the shop rules.
     if (!list.some((u) => u.role === "manager" && !u.disabled)) setF((x) => ({ ...x, role: "manager" }));
   }
@@ -432,6 +435,11 @@ function DealerLogins({ dealer, act, say }: { dealer: Dealer; act: Act; say: Say
     if (seen) return setSeen(null);
     const r = await act("dealer.activity", { dealer_id: dealer.id });
     if (r) setSeen({ rules: r.rules as DealerRules, events: (r.events as NonNullable<typeof seen>["events"]) ?? [] });
+  }
+  async function setOwner(u: DealerLogin) {
+    const r = await act("dealer_user.owner", { user_id: u.id, owner: !u.owner });
+    if (r) say(u.owner ? `${u.name || u.email} is no longer an owner` : `${u.name || u.email} is now an owner`);
+    await load();
   }
   async function setRole(u: DealerLogin, role: string) {
     const r = await act("dealer_user.role", { user_id: u.id, role });
@@ -463,6 +471,9 @@ function DealerLogins({ dealer, act, say }: { dealer: Dealer; act: Act; say: Say
         People at {dealer.name} sign in at <span className="mono">/dealer</span> to see orders to pull, print pick lists and mark them shipped. Give
         each person their own login, so the record shows who did what. On a shared scanner, each person sets a PIN on the dealer page and taps{" "}
         <b>Switch person</b> to take over. Resetting a password, making someone a manager or turning a login off clears that person&apos;s PIN.
+        {owners
+          ? " Each dealer has at least one owner: a manager who can add, change and turn off the dealership's logins from the dealer page. A dealer's first login is its owner, and the last owner can't be turned off or demoted until another manager is made one."
+          : ""}
       </p>
       {roles && (
         <p className="hint">
@@ -485,7 +496,13 @@ function DealerLogins({ dealer, act, say }: { dealer: Dealer; act: Act; say: Say
                   <span className="mono">{u.email}</span>
                 </span>
                 <span className={`pill ${u.disabled ? "muted" : "ok"}`}>{u.disabled ? "Off" : u.last_login_at ? "Signed in before" : "Not signed in yet"}</span>
+                {u.owner && <span className="pill ok">Owner</span>}
                 {u.has_pin && <span className="pill muted">Has a scanner PIN</span>}
+                {owners && u.role === "manager" && !u.disabled && (
+                  <button type="button" className="btn ghost sm" onClick={() => setOwner(u)}>
+                    {u.owner ? "Remove owner" : "Make owner"}
+                  </button>
+                )}
                 {roles && (
                   <select aria-label={`Role for ${u.name || u.email}`} value={u.role} onChange={(e) => setRole(u, e.target.value)}>
                     <option value="manager">Manager</option>

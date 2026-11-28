@@ -666,7 +666,7 @@ export default function DealerPortal() {
           <h1>{data.dealer.name}</h1>
           <p className="hint po-who">
             Signed in as {data.me.name}
-            {data.rules.ready ? ` (${data.me.role})` : ""}.{" "}
+            {data.rules.ready ? ` (${data.me.owner ? "owner" : data.me.role})` : ""}.{" "}
             {data.pins.ready ? "Not you? Tap Switch person, so the record is right." : "Not you? Sign out and sign in as yourself, so the record is right."}
           </p>
         </div>

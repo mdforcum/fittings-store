@@ -9,6 +9,7 @@ import type { LowLine } from "@/lib/operations";
 import { MAX_IDLE_MINUTES } from "@/lib/pins";
 import DealerPins from "./DealerPins";
 import DealerReturns from "./DealerReturns";
+import DealerTeam from "./DealerTeam";
 import InstallHint from "./InstallHint";
 
 type Reply = { ok: boolean; message?: string; data?: PortalData; result?: Record<string, unknown> };
@@ -207,6 +208,7 @@ export default function DealerHome({
         </section>
       )}
       {data.pins.ready && <DealerPins data={data} call={call} onData={onData} shared={shared} setShared={setShared} />}
+      {data.team && <DealerTeam team={data.team} call={call} onData={onData} />}
       {data.rules.ready && manager && (
         <section aria-labelledby="dh-rules">
           <h2 id="dh-rules">Shop rules</h2>

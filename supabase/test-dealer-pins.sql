@@ -19,6 +19,8 @@ end $$;
 
 insert into shop.fittings_dealers (id, name, slug) values ('00000000-0000-4000-8000-0000000000d1', 'Pin Test Dealer', 'pin-test');
 insert into shop.fittings_dealer_users (id, dealer_id, email, name, password_hash, role) values
+  -- A dealer's first login is its owner (add-dealer-owners.sql), so the boss comes first.
+  ('00000000-0000-4000-8000-0000000000a0', '00000000-0000-4000-8000-0000000000d1', 'boss@pin.example', 'Boss', 'scrypt$00$11', 'manager'),
   ('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000d1', 'sam@pin.example', 'Sam', 'scrypt$aa$bb', 'worker'),
   ('00000000-0000-4000-8000-0000000000a2', '00000000-0000-4000-8000-0000000000d1', 'doc@pin.example', 'Doc', 'scrypt$cc$dd', 'manager');
 

@@ -4,7 +4,10 @@ import { sameOrigin } from "@/lib/auth";
 import { currentDealer, dealerClearPin, dealerPinSwitch, dealerSetPin, dealerSignIn, dealerSignOut, type DealerSession } from "@/lib/dealer-session";
 import { COUNT_DAY_CHOICES, countBins, countDaysKey, isLoose, looseId, readCountDays, withLastCounts, type CountBin, type CountOutcome } from "@/lib/counting";
 import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "@/lib/pins";
+import { okEmail } from "@/lib/operations";
+import { hashPassword, passwordProblem } from "@/lib/passwords";
 import { readCheck, returnCheckProblem, type ReturnCheck } from "@/lib/return-checks";
+import { OWNERS_ONLY, ownerProblem, ownersReady, readTeam, teamProblem, type TeamChange, type TeamPerson } from "@/lib/team";
 import type { ShipFrom } from "@/lib/admin-types";
 import { saveLabelStyles } from "@/lib/bin-labels-server";
 import { LABELS_KEY, QUOTE_MINUTES, labelCharge, packageGuess, parcelFrom, quoteKey, readLabels, readQuote, signQuote, type PartShipping } from "@/lib/labels";
@@ -87,7 +90,9 @@ export type PortalData = {
   /** Minutes between the page's own reloads while it is on screen; 0 is off. */
   refresh_minutes: number;
   /** The signed-in person and what they may do. */
-  me: { id: string; name: string; role: Role };
+  me: { id: string; name: string; role: Role; owner: boolean };
+  /** The dealership's logins, for its owner to manage (supabase/add-dealer-owners.sql). Null for everyone else. */
+  team: TeamPerson[] | null;
   /** This dealer's own rules: the second check and held counts. */
   rules: DealerRules;
   /** Counts waiting for a manager: all of them for a manager, a worker's own for a worker. */
@@ -158,7 +163,8 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
     locations,
     orders: [] as PortalOrder[],
     refresh_minutes: readDealerRefresh(every),
-    me: { id: s.user.id, name: s.user.name || s.user.email, role: s.user.role },
+    me: { id: s.user.id, name: s.user.name || s.user.email, role: s.user.role, owner: s.user.owner },
+    team: s.user.owner && ownersReady(peopleRows) ? readTeam(peopleRows, s.user.id) : null,
     rules,
     waiting,
     pull_ready: false,
@@ -482,6 +488,71 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     const result = (Array.isArray(a.result) ? (a.result as Payload[]) : []).slice(0, 200).map((r) => ({ product_id: str(r?.product_id, 80), qty_back: typeof r?.qty_back === "number" && Number.isInteger(r.qty_back) ? r.qty_back : -1, restock: r?.restock === true }));
     const r = await db.rpc("fittings_return_check_decide", { p_id: id, p_user: s.user.id, p_result: result, p_note: str(a.note, 300) });
     if (r.error) return bad(/does not exist|schema cache|PGRST20/.test(`${r.error.code} ${r.error.message}`) ? "Return checks aren't set up yet." : returnCheckProblem(r.error.message));
+    return json({ ok: true, data: await load(db, s) });
+  }
+
+  // The owner manages the dealership's own logins ------------------------------------------
+  if (action.startsWith("team.")) {
+    if (!s.user.owner) return bad(OWNERS_ONLY, 403);
+    const all = await db.from("fittings_dealer_users").select("*").eq("dealer_id", s.dealer.id).limit(500);
+    const rows = (all.error ? [] : (all.data ?? [])) as Array<Record<string, unknown>>;
+    if (!ownersReady(rows)) return bad("Managing logins isn't set up yet.");
+    const team = readTeam(rows, s.user.id);
+    const said = (r: { error: { code?: string; message?: string } | null }) => ownerProblem(r.error) ?? "That didn't save. Try again.";
+
+    if (action === "team.add") {
+      const email = str(a.email, 120).toLowerCase();
+      if (!okEmail(email)) return bad("Enter the person's email address.");
+      const pw = typeof a.password === "string" ? a.password.slice(0, 200) : "";
+      const problem = passwordProblem(pw);
+      if (problem) return bad(problem);
+      const name = str(a.name, 80);
+      const role = a.role === "manager" ? "manager" : "worker";
+      // An email is one login everywhere, so one already in use (here or at another dealer) is turned down the same way.
+      const r = await db.from("fittings_dealer_users").insert({ dealer_id: s.dealer.id, email, name, password_hash: hashPassword(pw), role });
+      if (r.error) return bad(said(r));
+      await logEvent(db, s, "team_added", { detail: { whose: name || email, role } });
+      return json({ ok: true, data: await load(db, s) });
+    }
+
+    if (!isId(a.user_id)) return bad("Pick the person.");
+    const target = team.find((p) => p.id === a.user_id);
+    const whose = target ? target.name || target.email : "";
+    let change: TeamChange;
+    let update: Record<string, unknown>;
+    let event: [string, Record<string, unknown>];
+    if (action === "team.password") {
+      const pw = typeof a.password === "string" ? a.password.slice(0, 200) : "";
+      const problem = passwordProblem(pw);
+      if (problem) return bad(problem);
+      change = { kind: "password" };
+      // A new password signs that person out everywhere and clears any lock.
+      update = { password_hash: hashPassword(pw), failed_logins: 0, locked_until: null };
+      event = ["team_password", { whose }];
+    } else if (action === "team.role") {
+      const role = a.role === "manager" ? "manager" : a.role === "worker" ? "worker" : null;
+      if (!role) return bad("Pick manager or worker.");
+      change = { kind: "role", role };
+      update = { role };
+      event = ["team_role", { whose, role }];
+    } else if (action === "team.owner") {
+      change = { kind: "owner", owner: a.owner === true };
+      update = { is_owner: a.owner === true };
+      event = ["team_owner", { whose, owner: a.owner === true }];
+    } else if (action === "team.disable") {
+      const disabled = a.disabled !== false;
+      change = { kind: "disable", disabled };
+      // Turning a login off ends its open sessions for good; turning it back on asks for a fresh sign-in.
+      update = disabled ? { disabled, sessions_end_at: new Date().toISOString() } : { disabled, failed_logins: 0, locked_until: null };
+      event = [disabled ? "team_off" : "team_on", { whose }];
+    } else return bad("Unknown action.");
+    const problem = teamProblem(team, a.user_id, change);
+    if (problem) return bad(problem, target ? 400 : 404);
+    // The dealer filter keeps an owner inside their own dealership whatever id is sent.
+    const r = await db.from("fittings_dealer_users").update(update).eq("id", a.user_id).eq("dealer_id", s.dealer.id).select("id");
+    if (r.error) return bad(said(r));
+    if (!(r.data ?? []).length) return bad("That person isn't on this dealership's list.", 404);
+    await logEvent(db, s, event[0], { detail: event[1] });
     return json({ ok: true, data: await load(db, s) });
   }
 

@@ -20,8 +20,9 @@ end $$;
 insert into shop.fittings_dealers (id, name, slug) values ('00000000-0000-4000-8000-0000000000d1', 'Return Test Dealer', 'return-test'), ('00000000-0000-4000-8000-0000000000d2', 'Other Dealer', 'other-test');
 insert into shop.fittings_locations (id, name, kind, dealer_id, code) values ('00000000-0000-4000-8000-0000000000c1', 'Return shop', 'store', '00000000-0000-4000-8000-0000000000d1', 'RTS');
 insert into shop.fittings_dealer_users (id, dealer_id, email, name, password_hash, role) values
-  ('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000d1', 'sam@ret.example', 'Sam', 'scrypt$aa$bb', 'worker'),
+  -- A dealer's first login is its owner (add-dealer-owners.sql), so the manager comes first.
   ('00000000-0000-4000-8000-0000000000a2', '00000000-0000-4000-8000-0000000000d1', 'doc@ret.example', 'Doc', 'scrypt$cc$dd', 'manager'),
+  ('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000d1', 'sam@ret.example', 'Sam', 'scrypt$aa$bb', 'worker'),
   ('00000000-0000-4000-8000-0000000000a3', '00000000-0000-4000-8000-0000000000d2', 'eve@other.example', 'Eve', 'scrypt$ee$ff', 'manager');
 insert into shop.fittings_orders (id, status, ship_method) values ('00000000-0000-4000-8000-0000000000f1', 'shipped', 'parcel');
 insert into shop.fittings_return_checks (order_id, dealer_id, location_id, lines, reason)

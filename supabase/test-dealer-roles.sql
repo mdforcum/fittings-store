@@ -50,7 +50,8 @@ insert into shop.fittings_dealer_users (dealer_id, email, name, password_hash) v
   (pg_temp.dealer('mccormick-diesel'), 'kim@mcd.example', 'Kim', 'scrypt$00$00'),
   (pg_temp.dealer('mccormick-diesel'), 'lee@mcd.example', 'Lee', 'scrypt$00$00'),
   (pg_temp.dealer('arthur-ag'), 'art@arthur.example', 'Art', 'scrypt$00$00');
-select pg_temp.check((select bool_and(role = 'worker') from shop.fittings_dealer_users), 'a new login starts as a worker');
+-- A dealer's first login is its owner (add-dealer-owners.sql); the ones after it start as workers.
+select pg_temp.check((select bool_and(role = 'worker') from shop.fittings_dealer_users where email in ('kim@mcd.example', 'lee@mcd.example')), 'a new login starts as a worker');
 update shop.fittings_dealer_users set role = 'manager' where email in ('doc@mcd.example', 'art@arthur.example');
 select pg_temp.fails($q$update shop.fittings_dealer_users set role = 'owner' where email = 'kim@mcd.example'$q$, 'a role is manager or worker');
 select pg_temp.check((select ship_check = 'off' and count_hold_over = 5 from shop.fittings_dealers where slug = 'mccormick-diesel'), 'a dealer starts with no second check and a hold over 5');

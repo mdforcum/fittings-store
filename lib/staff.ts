@@ -5,8 +5,10 @@
 // The owner password (ADMIN_PASSWORD) still works and is the only way to
 // manage these logins. A named login is a manager or staff:
 //   manager: everything except managing the back-office logins.
-//   staff:   the day's work (orders, labels, the counter, stock, the catalog,
-//            shelf map). Not refunds, statements, settings, dealers or deletes.
+//   staff:   the day's work (orders, labels, the counter, receiving and moving
+//            stock, the catalog, shelf map). Not prices or costs, not setting or
+//            correcting a count, not refunds, statements, settings, dealers or
+//            deletes.
 
 export type StaffRole = "owner" | "manager" | "staff";
 export type Me = { role: StaffRole; id: string | null; name: string };
@@ -18,20 +20,45 @@ export const readStaffRole = (v: unknown): "manager" | "staff" => (v === "manage
 export const ROLE_NAME: Record<StaffRole, string> = { owner: "owner", manager: "manager", staff: "staff" };
 
 /** Whole families of actions staff can't use. New actions under these names are closed to staff from the start. */
-const STAFF_CLOSED_FAMILIES = ["settings.", "routing.", "statements.", "dealer.", "dealer_user.", "storefront.", "stripe.", "zips.", "location."];
+const STAFF_CLOSED_FAMILIES = ["settings.", "routing.", "statements.", "dealer.", "dealer_user.", "storefront.", "stripe.", "zips.", "location.", "price.", "margin.", "cost.", "import."];
 /** Single actions staff can't use: money going back out, and things that can't be undone. */
-const STAFF_CLOSED = new Set(["order.return", "core.return", "label.void", "labels.save", "product.delete"]);
-
-/** May this role run this back-office action? */
-export function canDo(role: StaffRole, action: string): boolean {
-  if (role === "owner") return true;
-  // Only the owner password manages the logins themselves; a manager may read the record.
-  if (action.startsWith("staff.")) return role === "manager" && action === "staff.activity";
-  if (role === "manager") return true;
-  return !STAFF_CLOSED.has(action) && !STAFF_CLOSED_FAMILIES.some((f) => action.startsWith(f));
-}
+const STAFF_CLOSED = new Set(["order.return", "core.return", "label.void", "labels.save", "product.delete", "qty.count"]);
 
 export const NOT_ALLOWED = "Your login can't do that. Ask a manager.";
+export const PRICE_NEEDS_MANAGER = "Only a manager can change a price, cost or margin.";
+export const COUNT_NEEDS_MANAGER = "Only a manager can set or correct a count. You can still receive a shipment and move stock.";
+
+/**
+ * Why this role can't run this back-office action, in plain words; null when
+ * it can. The payload matters for stock: staff may add a shipment or a
+ * returned part, but any other change to a count is a manager's.
+ */
+export function whyNot(role: StaffRole, action: string, payload: Record<string, unknown> = {}): string | null {
+  if (role === "owner") return null;
+  // Only the owner password manages the logins themselves; a manager may read the record.
+  if (action.startsWith("staff.")) return role === "manager" && action === "staff.activity" ? null : NOT_ALLOWED;
+  if (role === "manager") return null;
+  if (/^(price|margin|cost)\./.test(action)) return PRICE_NEEDS_MANAGER;
+  if (action === "qty.count" || action.startsWith("import.")) return COUNT_NEEDS_MANAGER;
+  if (action === "qty.adjust") {
+    const adds = (payload.kind === "receive" || payload.kind === "return") && typeof payload.delta === "number" && payload.delta > 0;
+    return adds ? null : COUNT_NEEDS_MANAGER;
+  }
+  // Adding or editing a part is fine; giving it a count along the way is not.
+  if (action === "product.create" || action === "product.update") {
+    const f = (payload.fields && typeof payload.fields === "object" ? payload.fields : {}) as Record<string, unknown>;
+    const count = action === "product.create" ? Number(f.qty ?? 0) !== 0 : "qty" in f;
+    if (count) return COUNT_NEEDS_MANAGER;
+    if ("price_cents" in f || "cost_cents" in f) return PRICE_NEEDS_MANAGER;
+    return null;
+  }
+  return STAFF_CLOSED.has(action) || STAFF_CLOSED_FAMILIES.some((f) => action.startsWith(f)) ? NOT_ALLOWED : null;
+}
+
+/** May this role run this back-office action? */
+export function canDo(role: StaffRole, action: string, payload: Record<string, unknown> = {}): boolean {
+  return whyNot(role, action, payload) === null;
+}
 
 /** Back-office pages staff don't see. The server refuses their actions either way. */
 const STAFF_HIDDEN_TABS = new Set(["dealers", "statements", "settings"]);
@@ -98,6 +125,7 @@ const ACTION_WORDS: Record<string, string> = {
   "dealer_user.save": "added a dealer login or reset its password",
   "dealer_user.role": "changed a dealer login's role",
   "dealer_user.disable": "turned a dealer login on or off",
+  "dealer_user.owner": "made or removed a dealer's owner",
   "statements.pay": "marked a statement paid",
   "statements.fees": "changed statement fees",
   "alerts.send": "sent the waiting alerts",

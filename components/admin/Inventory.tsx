@@ -34,6 +34,8 @@ export default function Inventory({ data, act, say, reload }: Props) {
   const [editing, setEditing] = useState<string | null>(null); // product id, "new", or null
   const [stockOf, setStockOf] = useState<string | null>(null); // product id whose stock history is open
   const [bulk, setBulk] = useState("");
+  // Staff see prices and counts but can't change them; the server refuses either way.
+  const staff = data.me?.role === "staff";
   // Finding by scan, UPC, bin or photo: the cross-reference index, the bin last scanned, the part last picked.
   const [index, setIndex] = useState<LookupIndex>(EMPTY_INDEX);
   const [bin, setBin] = useState<LookupBin | null>(null);
@@ -164,7 +166,7 @@ export default function Inventory({ data, act, say, reload }: Props) {
                 Move stock
               </button>
             )}
-            {data.ops?.ready && (
+            {data.ops?.ready && !staff && (
               <button type="button" className="btn ghost sm" onClick={() => setImporting(true)}>
                 Import spreadsheet
               </button>
@@ -270,7 +272,7 @@ export default function Inventory({ data, act, say, reload }: Props) {
             onChange={(e) => setBulk(e.target.value)}
           />
           <span>%</span>
-          <button type="button" className="btn ghost sm" onClick={applyBulk}>
+          <button type="button" className="btn ghost sm" disabled={staff} onClick={applyBulk}>
             Reprice items that have a cost
           </button>
         </div>
@@ -288,6 +290,11 @@ export default function Inventory({ data, act, say, reload }: Props) {
         <span>Sell price $</span>
         <span>Status</span>
       </div>
+      {staff && (
+        <p className="hint" role="note">
+          Prices, costs and counts are set by a manager. You can receive a shipment (open a part&apos;s stock history) and move stock between locations.
+        </p>
+      )}
       <ul className="rows">
         {shown.map((p) => (
           <Row
@@ -297,6 +304,7 @@ export default function Inventory({ data, act, say, reload }: Props) {
             held={data.held?.[p.id] ?? 0}
             places={places}
             at={at}
+            staff={staff}
             act={act}
             say={say}
             onEdit={() => setEditing(p.id)}
@@ -347,6 +355,7 @@ export default function Inventory({ data, act, say, reload }: Props) {
           product={data.products.find((p) => p.id === stockOf)!}
           held={data.held?.[stockOf] ?? 0}
           places={data.places ?? NO_PLACES}
+          staff={staff}
           act={act}
           say={say}
           receiveAt={scanned ? at : ""}
@@ -388,6 +397,7 @@ function Row({
   say,
   onEdit,
   onStock,
+  staff,
 }: {
   p: Product;
   cost: Cost | undefined;
@@ -395,6 +405,8 @@ function Row({
   places: Places;
   /** The location being worked at, or "" for totals. */
   at: string;
+  /** Signed in as staff: prices and counts are a manager's, so they show but can't be changed here. */
+  staff: boolean;
   act: Act;
   say: Say;
   onEdit: () => void;
@@ -403,7 +415,7 @@ function Row({
   const many = places.locations.length > 1;
   const here = places.locations.find((l) => l.id === at);
   // With several locations and none picked, the number is a total and can't be typed over.
-  const locked = many && !here;
+  const locked = (many && !here) || staff;
   const shownQty = here ? (places.onhand[p.id]?.[here.id] ?? 0) : p.qty;
   const where = here ? { location_id: here.id } : {};
   const c = cost?.cost_cents ?? null;
@@ -498,7 +510,9 @@ function Row({
             inputMode="numeric"
             autoComplete="off"
             aria-label={
-              locked
+              staff
+                ? `Quantity on hand, ${p.name}. A manager sets or corrects counts.`
+                : locked
                 ? `Total on hand at all locations, ${p.name}. Pick a location above to change it.`
                 : `Quantity on hand${here ? ` at ${here.name}` : ""}, ${p.name}`
             }
@@ -537,7 +551,8 @@ function Row({
           autoComplete="off"
           placeholder="0.00"
           defaultValue={dollars(c)}
-          onBlur={saveCost}
+          readOnly={staff}
+          onBlur={staff ? undefined : saveCost}
           onKeyDown={blurOnEnter}
         />
       </label>
@@ -550,7 +565,8 @@ function Row({
           autoComplete="off"
           placeholder="%"
           defaultValue={shownMargin ?? ""}
-          onBlur={saveMargin}
+          readOnly={staff}
+          onBlur={staff ? undefined : saveMargin}
           onKeyDown={blurOnEnter}
         />
       </label>
@@ -563,7 +579,8 @@ function Row({
           autoComplete="off"
           placeholder="0.00"
           defaultValue={dollars(price)}
-          onBlur={savePrice}
+          readOnly={staff}
+          onBlur={staff ? undefined : savePrice}
           onKeyDown={blurOnEnter}
         />
       </label>
@@ -859,6 +876,7 @@ function StockHistory({
   product,
   held,
   places,
+  staff = false,
   act,
   say,
   onClose,
@@ -868,6 +886,8 @@ function StockHistory({
   product: Product;
   held: number;
   places: Places;
+  /** Signed in as staff: a shipment can be received, but a recount is a manager's. */
+  staff?: boolean;
   act: Act;
   say: Say;
   onClose: () => void;
@@ -970,6 +990,11 @@ function StockHistory({
           </>
         )}
       </p>
+      {many && staff && (
+        <p className="hint" id="sh-staff">
+          A manager sets or corrects counts. You can still receive a shipment here.
+        </p>
+      )}
       {many && (
         <div className="stock-places">
           <h3>By location</h3>
@@ -986,7 +1011,9 @@ function StockHistory({
                   autoComplete="off"
                   aria-label={`Count at ${l.name}`}
                   defaultValue={counts[l.id] ?? 0}
-                  onBlur={(e) => recount(l.id, e)}
+                  readOnly={staff}
+                  aria-describedby={staff ? "sh-staff" : undefined}
+                  onBlur={staff ? undefined : (e) => recount(l.id, e)}
                   onKeyDown={blurOnEnter}
                 />
               </li>

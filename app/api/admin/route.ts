@@ -17,7 +17,7 @@ import {
   type StockMove,
 } from "@/lib/admin-types";
 import { currentStaff, sameOrigin } from "@/lib/auth";
-import { NOT_ALLOWED, auditDetail, canDo, isRead } from "@/lib/staff";
+import { auditDetail, isRead, whyNot } from "@/lib/staff";
 import { logStaff, runStaff } from "@/lib/staff-server";
 import {
   SHIP_ZONES,
@@ -944,7 +944,8 @@ export async function POST(req: Request) {
   const origin = req.headers.get("origin") ?? new URL(req.url).origin;
   const action = str(body.action, 40);
   // What a role may do is decided here, whatever the page shows.
-  if (!canDo(me.role, action)) return json({ ok: false, message: NOT_ALLOWED }, 403);
+  const refused = whyNot(me.role, action, body);
+  if (refused) return json({ ok: false, message: refused }, 403);
   try {
     const result = action.startsWith("staff.") ? await runStaff(action, body, db, me) : await run(action, body, db, origin);
     // Every change goes on the record with who made it. Look-ups don't.

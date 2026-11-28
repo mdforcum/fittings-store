@@ -132,6 +132,18 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
     }
     case "return_checked":
       return `${who} checked a return on${order}: ${String(d.back ?? 0)} of ${String(d.asked ?? "?")} came back`;
+    case "team_added":
+      return `${who} added a login for ${String(d.whose ?? "someone")} (${String(d.role ?? "worker")})`;
+    case "team_password":
+      return `${who} set a new password for ${String(d.whose ?? "someone")}`;
+    case "team_role":
+      return `${who} made ${String(d.whose ?? "someone")} a ${String(d.role ?? "worker")}`;
+    case "team_owner":
+      return d.owner ? `${who} made ${String(d.whose ?? "someone")} an owner` : `${who} removed owner from ${String(d.whose ?? "someone")}`;
+    case "team_off":
+      return `${who} turned ${String(d.whose ?? "someone")}'s login off`;
+    case "team_on":
+      return `${who} turned ${String(d.whose ?? "someone")}'s login back on`;
     case "switched":
       return d.from && d.from !== who ? `${who} took over from ${String(d.from)} with a PIN` : `${who} carried on with a PIN`;
     case "pin_set":

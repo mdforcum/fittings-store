@@ -815,6 +815,18 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
 .staff-add .two { width: 100%; }
 .staff-record { display: grid; gap: 8px; justify-items: start; }
 .staff-record ul { width: 100%; }
+/* The owner's People and logins on the dealer Home. */
+.dt { display: grid; gap: 12px; }
+.dt p, .dt h3 { margin: 0; }
+.dt-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.dt-list li { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--rule); background: var(--bg); }
+.dt-off { opacity: .7; }
+.dt-email { overflow-wrap: anywhere; font-size: .9rem; }
+.dt-acts { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.dt-acts label { display: grid; gap: 2px; }
+.dt-acts .btn, .dt-acts select, .dt-reset .btn, .dt-reset input, .dt-add .btn, .dt-add input, .dt-add select { min-height: 48px; }
+.dt-reset, .dt-add { display: grid; gap: 10px; justify-items: start; }
+.dt-reset label, .dt-add label { display: grid; gap: 4px; font-weight: 600; width: 100%; max-width: 420px; }
 /* A dealer checks a return before the refund. */
 .dr-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
 .dr-check { display: grid; gap: 10px; }

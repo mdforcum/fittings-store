@@ -15,6 +15,7 @@ import { getStripe } from "./payments";
 import { onhandMap } from "./places";
 import { RETURN_CHECKS_NOT_SET_UP, askProblem, askable, backLines, readCheck, sameLines } from "./return-checks";
 import { readRole } from "./roles";
+import { ownerProblem } from "./team";
 import { expandParts, type PickKitItem, type PickMark, type PickOrderItem, type PickProduct } from "./picking";
 import { pulledByDealers, type PickProgress, type SaleRow } from "./home";
 import { readRules } from "./roles";
@@ -454,7 +455,9 @@ export async function runOps(action: string, a: Payload, db: SupabaseClient): Pr
       return {
         roles,
         // Whether a scanner PIN is set (supabase/add-dealer-pins.sql); the PIN itself never leaves the database.
-        users: rows.map((u) => ({ id: u.id, email: u.email, name: u.name, disabled: u.disabled, created_at: u.created_at, last_login_at: u.last_login_at, role: readRole(u.role), has_pin: typeof u.pin_hash === "string" && u.pin_hash !== "" })),
+        users: rows.map((u) => ({ id: u.id, email: u.email, name: u.name, disabled: u.disabled, created_at: u.created_at, last_login_at: u.last_login_at, role: readRole(u.role), has_pin: typeof u.pin_hash === "string" && u.pin_hash !== "", owner: u.is_owner === true })),
+        // True once supabase/add-dealer-owners.sql has run.
+        owners: rows.length > 0 && rows.every((u) => "is_owner" in u),
       };
     }
 
@@ -519,14 +522,34 @@ export async function runOps(action: string, a: Payload, db: SupabaseClient): Pr
         if (!(others.data ?? []).length) fail("This is the dealer's only manager. Make someone else a manager first.");
       }
       const r = await db.from("fittings_dealer_users").update({ role: a.role }).eq("id", a.user_id as string);
-      if (r.error) fail(r.error.message);
+      if (r.error) fail(ownerProblem(r.error) ?? r.error.message);
       return {};
     }
 
     case "dealer_user.disable": {
       if (!isId(a.user_id)) fail("Pick the login.");
-      const r = await db.from("fittings_dealer_users").update({ disabled: a.disabled !== false }).eq("id", a.user_id as string);
-      if (r.error) fail(r.error.message);
+      const off = a.disabled !== false;
+      const cur = await db.from("fittings_dealer_users").select("*").eq("id", a.user_id as string).maybeSingle();
+      // Turning a login off ends its open sessions for good (once supabase/add-dealer-owners.sql has run).
+      const ends = off && cur.data && "sessions_end_at" in (cur.data as Record<string, unknown>) ? { sessions_end_at: new Date().toISOString() } : {};
+      const r = await db.from("fittings_dealer_users").update({ disabled: off, ...ends }).eq("id", a.user_id as string);
+      // The database keeps one owner switched on at every dealer.
+      if (r.error) fail(ownerProblem(r.error) ?? r.error.message);
+      return {};
+    }
+
+    // An owner manages the dealership's own logins from the dealer page ---------------------------
+    case "dealer_user.owner": {
+      if (!isId(a.user_id)) fail("Pick the login.");
+      const who = await db.from("fittings_dealer_users").select("*").eq("id", a.user_id as string).maybeSingle();
+      if (who.error || !who.data) fail("That login isn't there any more.");
+      const user = who.data as Record<string, unknown>;
+      if (!("is_owner" in user)) fail("Run supabase/add-dealer-owners.sql in the Supabase SQL Editor first.");
+      const make = a.owner === true;
+      if (make && user.disabled === true) fail("Turn the login on first.");
+      if (make && user.role !== "manager") fail("Make them a manager first.");
+      const r = await db.from("fittings_dealer_users").update({ is_owner: make }).eq("id", a.user_id as string);
+      if (r.error) fail(ownerProblem(r.error) ?? r.error.message);
       return {};
     }
 
