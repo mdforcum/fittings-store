@@ -3,7 +3,7 @@
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
-import { hashPassword, lockMinutes, makeToken, passwordTag, tokenSigned, tokenUser, verifyPassword } from "./passwords";
+import { hashPassword, lockMinutes, makeToken, passwordProblem, passwordTag, tokenSigned, tokenUser, verifyPassword } from "./passwords";
 import { minutesLeft, pinProblem } from "./pins";
 import { readRole, type Role } from "./roles";
 import { env } from "./server";
@@ -190,4 +190,34 @@ export async function dealerClearPin(db: SupabaseClient, s: DealerSession, targe
   const r = await db.from("fittings_dealer_users").update({ pin_hash: null, pin_failed: 0, pin_locked_until: null, pin_set_at: null }).eq("id", target.id);
   if (r.error) return { problem: "That didn't save. Try again.", status: 400 };
   return { whose: nameOf(target) };
+}
+
+/**
+ * Changes the signed-in person's own password. The current one is asked for.
+ * Every other device is signed out; this one stays signed in. The scanner PIN
+ * is cleared by the database, so it has to be set again.
+ */
+export async function dealerChangePassword(db: SupabaseClient, s: DealerSession, current: string, next: string): Promise<string | null> {
+  const k = key();
+  const user = await userById(db, s.user.id);
+  if (!k || !user || user.disabled) return "Please sign in again.";
+  const problem = passwordProblem(next);
+  if (problem) return problem;
+  if (next === current) return "Pick a new password, different from the one you have.";
+  if (user.locked_until && Date.parse(user.locked_until) > Date.now()) return "Too many tries. Wait 15 minutes, then try again.";
+  if (!verifyPassword(current, user.password_hash)) {
+    const failed = (user.failed_logins ?? 0) + 1;
+    const wait = lockMinutes(failed);
+    await db
+      .from("fittings_dealer_users")
+      .update({ failed_logins: wait ? 0 : failed, locked_until: wait ? new Date(Date.now() + wait * 60_000).toISOString() : null })
+      .eq("id", user.id);
+    return wait ? "Too many tries. Wait 15 minutes, then try again." : "That isn't your current password.";
+  }
+  const hash = hashPassword(next);
+  const r = await db.from("fittings_dealer_users").update({ password_hash: hash, failed_logins: 0, locked_until: null }).eq("id", user.id);
+  if (r.error) return "The password didn't save. Try again.";
+  const expires = Date.now() + MAX_AGE_S * 1000;
+  (await cookies()).set(COOKIE, makeToken(user.id, expires, passwordTag(hash), k), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: MAX_AGE_S });
+  return null;
 }

@@ -5,6 +5,7 @@
 // POST {action:"spot.save"}    add or change a spot {id?, parent_id, level, code, label, sort}
 // POST {action:"spot.delete"}  remove a spot with no spots or items under it {id}
 // POST {action:"spot.assign"}  put an item in a spot, or take it out {product_id, spot_id|null}
+import { recorded } from "@/lib/staff-record";
 import { isAdmin, sameOrigin } from "@/lib/auth";
 import { adminDb, json } from "@/lib/server";
 import { codeTaken, moveProblem, normCode, normLevel, type Spot } from "@/lib/shelf";
@@ -42,7 +43,7 @@ export async function GET() {
   }
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   if (!sameOrigin(req)) return bad("That request came from somewhere else.", 403);
   if (!(await isAdmin())) return bad("Please sign in again.", 401);
   let body: Record<string, unknown>;
@@ -106,3 +107,6 @@ export async function POST(req: Request) {
     return bad("That did not save. Try again.", 500);
   }
 }
+
+// Changes made here go on the back office's record, under the same role rules.
+export const POST = recorded("spots", post);

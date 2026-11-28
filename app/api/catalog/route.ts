@@ -7,6 +7,7 @@
 // POST { action: "machine.delete", id } removes a machine no item lists.
 // GET ?runs=<machine id> lists that machine's serial runs, with their sources.
 // POST { action: "lineup.import" } loads the bundled starter lineup: machines and serial runs.
+import { recorded } from "@/lib/staff-record";
 import { isAdmin, sameOrigin } from "@/lib/auth";
 import { parseMachineLines } from "@/lib/foundation";
 import {
@@ -53,7 +54,7 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   if (!sameOrigin(req) || !(await isAdmin())) return json({ ok: false, message: "Please sign in again." }, 401);
   let body: Record<string, unknown>;
   try {
@@ -99,3 +100,6 @@ export async function POST(req: Request) {
     return problem(e, "catalog save failed");
   }
 }
+
+// Changes made here go on the back office's record, under the same role rules.
+export const POST = recorded("catalog", post);

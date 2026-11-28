@@ -132,6 +132,8 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
     }
     case "return_checked":
       return `${who} checked a return on${order}: ${String(d.back ?? 0)} of ${String(d.asked ?? "?")} came back`;
+    case "password_changed":
+      return `${who} changed their own password`;
     case "team_added":
       return `${who} added a login for ${String(d.whose ?? "someone")} (${String(d.role ?? "worker")})`;
     case "team_password":

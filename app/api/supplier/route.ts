@@ -1,5 +1,6 @@
 // Supplier photo importer API. GET returns where things stand; POST runs one
 // named action. The "step" action makes at most one request to the supplier.
+import { recorded } from "@/lib/staff-record";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAdmin, sameOrigin } from "@/lib/auth";
 import { T, adminDb, json } from "@/lib/server";
@@ -130,7 +131,7 @@ export async function GET() {
   }
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   if (!sameOrigin(req) || !(await isAdmin())) return json({ ok: false, message: "Please sign in again." }, 401);
   let body: Payload;
   try {
@@ -150,3 +151,6 @@ export async function POST(req: Request) {
     return json({ ok: false, message: "That did not work. Try again." }, 500);
   }
 }
+
+// Changes made here go on the back office's record, under the same role rules.
+export const POST = recorded("supplier", post);

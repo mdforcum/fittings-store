@@ -39,7 +39,8 @@ export function whyNot(role: StaffRole, action: string, payload: Record<string, 
   if (action.startsWith("staff.")) return role === "manager" && action === "staff.activity" ? null : NOT_ALLOWED;
   if (role === "manager") return null;
   if (/^(price|margin|cost)\./.test(action)) return PRICE_NEEDS_MANAGER;
-  if (action === "qty.count" || action.startsWith("import.")) return COUNT_NEEDS_MANAGER;
+  // The survey page can set a part's count too.
+  if (action === "qty.count" || action.startsWith("import.") || action === "survey:part.set_qty") return COUNT_NEEDS_MANAGER;
   if (action === "qty.adjust") {
     const adds = (payload.kind === "receive" || payload.kind === "return") && typeof payload.delta === "number" && payload.delta > 0;
     return adds ? null : COUNT_NEEDS_MANAGER;
@@ -136,13 +137,30 @@ const ACTION_WORDS: Record<string, string> = {
   "staff.role": "changed a back-office login's role",
   "staff.disable": "turned a back-office login on or off",
   "sign_in": "signed in",
+  "me.password": "changed their own password",
+  "count.ask": "sent a count to a manager",
+  "count.decide": "answered a count sent by staff",
 };
 
 export type StaffEvent = { id: number; user_name: string; role: string; action: string; detail: Record<string, unknown>; created_at: string };
 
+/** Changes made on the other back-office pages are recorded as "<page>:<action>". */
+const AREA_WORDS: Record<string, string> = {
+  catalog: "edited the catalog",
+  spots: "changed the shelf map",
+  spacemap: "changed a space map",
+  survey: "worked on the shelf survey",
+  supplier: "worked on supplier photos",
+  capture: "captured a part photo",
+  hose: "updated a hose request",
+};
+
 /** One line of the back office's record, in plain words. */
 export function staffEventText(e: Pick<StaffEvent, "user_name" | "action">): string {
-  return `${e.user_name || "Someone"} ${ACTION_WORDS[e.action] ?? `did: ${e.action}`}`;
+  const who = e.user_name || "Someone";
+  const at = e.action.indexOf(":");
+  if (at > 0 && AREA_WORDS[e.action.slice(0, at)]) return `${who} ${AREA_WORDS[e.action.slice(0, at)]} (${e.action.slice(at + 1)})`;
+  return `${who} ${ACTION_WORDS[e.action] ?? `did: ${e.action}`}`;
 }
 
 export const STAFF_NOT_SET_UP = "Run supabase/add-staff-logins.sql in the Supabase SQL Editor first.";

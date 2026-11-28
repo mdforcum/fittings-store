@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionReply, AdminData } from "@/lib/admin-types";
 import { HOME_TAB, NAV_GROUPS, TAB_NAMES, groupOf, groupTarget, tabFromHash, type Tab } from "@/lib/admin-nav";
+import MyPassword from "./admin/MyPassword";
 import { ROLE_NAME, canSee } from "@/lib/staff";
 import Alerts from "./admin/Alerts";
 import Counter from "./admin/Counter";
@@ -33,6 +34,7 @@ export default function Admin() {
   const [data, setData] = useState<AdminData | null>(null);
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState<Tab>(HOME_TAB);
+  const [myPw, setMyPw] = useState(false);
   // The page last open in each group, so pressing a group goes back to where you were.
   const lastIn = useRef<Partial<Record<string, Tab>>>({});
 
@@ -174,10 +176,19 @@ export default function Admin() {
       </header>
       <main className="wrap">
         {data?.me && (
-          <p className="who-line hint">
+          <p className={`who-line hint${data.me.role === "owner" ? "" : " who-named"}`}>
             Signed in {data.me.role === "owner" ? "with the owner password" : `as ${data.me.name} (${ROLE_NAME[data.me.role]})`}.
+            {data.me.role !== "owner" && !myPw && (
+              <>
+                {" "}
+                <button type="button" className="btn ghost sm" onClick={() => setMyPw(true)}>
+                  Change my password
+                </button>
+              </>
+            )}
           </p>
         )}
+        {myPw && data?.me && data.me.role !== "owner" && <MyPassword act={act} say={say} onClose={() => setMyPw(false)} />}
         {shown === "hoses" && <Hoses say={say} />}
         {shown === "machines" && <Machines say={say} />}
         {shown === "survey" && <Survey say={say} />}

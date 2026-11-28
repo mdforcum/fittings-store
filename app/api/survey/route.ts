@@ -1,5 +1,6 @@
 // The inventory survey's API. GET returns one location's captures and the parts
 // worked out from them; POST runs one named action and returns the refreshed data.
+import { recorded } from "@/lib/staff-record";
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAdmin, sameOrigin } from "@/lib/auth";
@@ -224,7 +225,7 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   if (!sameOrigin(req) || !(await isAdmin())) return json({ ok: false, message: "Please sign in again." }, 401);
   let body: Payload;
   try {
@@ -243,3 +244,6 @@ export async function POST(req: Request) {
     return json({ ok: false, message: "That change did not save. Try again." }, 500);
   }
 }
+
+// Changes made here go on the back office's record, under the same role rules.
+export const POST = recorded("survey", post);

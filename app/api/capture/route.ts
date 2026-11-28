@@ -4,6 +4,7 @@
 //
 // Safe to send twice: the phone makes the capture's id, so a retry after a
 // dropped connection lands on the same row instead of making a second one.
+import { recorded } from "@/lib/staff-record";
 import { isAdmin, sameOrigin } from "@/lib/auth";
 import type { Capture, CaptureKind } from "@/lib/match";
 import { mergeTyped, type Reading } from "@/lib/reading";
@@ -23,7 +24,7 @@ const qty = (v: unknown): number | null =>
 
 const bad = (message: string, status = 400) => json({ ok: false, message }, status);
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   if (!sameOrigin(req) || !(await isAdmin())) return bad("Please sign in again.", 401);
 
   let meta: CaptureMeta;
@@ -132,3 +133,6 @@ export async function POST(req: Request) {
     return bad("That capture did not save. It will be tried again.", 500);
   }
 }
+
+// Changes made here go on the back office's record, under the same role rules.
+export const POST = recorded("capture", post);

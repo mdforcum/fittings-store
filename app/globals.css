@@ -805,6 +805,11 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
 .nav-who { font-size: .88rem; color: inherit; opacity: .85; align-self: center; margin-right: 6px; white-space: nowrap; }
 /* On a phone the header has no room for the name, so it sits at the top of the page instead. */
 .who-line { display: none; margin: 10px 0 0; }
+/* A named login always sees who it is, with the way to change its password. */
+.who-line.who-named { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.my-password { display: grid; gap: 12px; margin-top: 12px; justify-items: start; }
+.my-password h2, .my-password p { margin: 0; }
+.my-password .two { width: 100%; }
 @media (max-width: 760px) {
   .nav-who { display: none; }
   .who-line { display: block; }

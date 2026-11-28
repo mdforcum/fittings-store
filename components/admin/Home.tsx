@@ -11,7 +11,7 @@ import { NO_PLACES } from "@/lib/places";
 import type { Act } from "../Admin";
 
 type Props = { data: AdminData; act: Act; go: (t: Tab) => void; reload: () => Promise<void> };
-type Extra = { progress: PickProgress; low: LowLine[]; sales: SaleRow[]; capped: boolean; hoses: number; alerts: { queued: number; failed: number }; at: number };
+type Extra = { progress: PickProgress; low: LowLine[]; sales: SaleRow[]; capped: boolean; hoses: number; alerts: { queued: number; failed: number }; returnsChecked: number; at: number };
 type Tone = "todo" | "bad" | "clear";
 
 export default function Home({ data, act, go, reload }: Props) {
@@ -30,6 +30,7 @@ export default function Home({ data, act, go, reload }: Props) {
         sales: (r.sales as SaleRow[]) ?? [],
         capped: r.capped === true,
         hoses: Number(r.hoses ?? 0),
+        returnsChecked: Number(r.returns_checked ?? 0),
         alerts: (r.alerts as Extra["alerts"]) ?? { queued: 0, failed: 0 },
         at: Date.now(),
       });
@@ -85,6 +86,9 @@ export default function Home({ data, act, go, reload }: Props) {
     { key: "low", n: stock.low, label: "Running low", detail: opsReady ? "At or under the low-stock number, or under a month left" : "Switches on with the operations database change", to: "alerts", tone: stock.low ? "todo" : "clear" },
     { key: "out", n: stock.out, label: "Out of stock", detail: "Hidden from shoppers until restocked", to: "inventory", tone: stock.out ? "bad" : "clear" },
     { key: "quotes", n: quotes, label: quotes === 1 ? "Quote to answer" : "Quotes to answer", detail: "New requests nobody has answered", to: "quotes", tone: quotes ? "todo" : "clear" },
+    ...(extra?.returnsChecked
+      ? [{ key: "returns", n: extra.returnsChecked, label: extra.returnsChecked === 1 ? "Return checked by a dealer" : "Returns checked by dealers", detail: "The dealer has looked at the parts. Open the order to refund it.", to: "orders" as Tab, tone: "todo" as Tone }]
+      : []),
     ...(hoses ? [{ key: "hoses", n: hoses, label: hoses === 1 ? "Hose request to look at" : "Hose requests to look at", detail: "New requests nobody has opened", to: "hoses" as Tab, tone: "todo" as Tone }] : []),
     ...(unsent.n ? [{ key: "alerts", n: unsent.n, label: unsent.n === 1 ? "Dealer alert not sent" : "Dealer alerts not sent", detail: unsent.detail, to: "alerts" as Tab, tone: (unsent.failed ? "bad" : "todo") as Tone }] : []),
     ...(stock.noPrice ? [{ key: "price", n: stock.noPrice, label: stock.noPrice === 1 ? "Part needs a price" : "Parts need a price", detail: "In stock but can't be sold yet", to: "inventory" as Tab, tone: "todo" as Tone }] : []),

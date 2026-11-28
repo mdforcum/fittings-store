@@ -24,6 +24,7 @@
 // POST {action:"read"}             {id, answers?: {<question id>: text}} read the photos again
 // POST {action:"apply"}            {id} put the file on the shelf map
 // Dealer-portal requests add scope=dealer (query, body or meta).
+import { recorded } from "@/lib/staff-record";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAdmin, sameOrigin } from "@/lib/auth";
 import { currentDealer } from "@/lib/dealer-session";
@@ -143,7 +144,7 @@ async function addPhoto(db: SupabaseClient, a: Actor, meta: Record<string, unkno
   return json({ ok: true, map: await viewMap(db, row, loc, a.kind === "admin") });
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   if (!sameOrigin(req)) return bad("That request came from somewhere else.", 403);
   const db = adminDb();
   let body: Record<string, unknown> = {};
@@ -258,3 +259,6 @@ export async function POST(req: Request) {
     return bad("That did not save. Try again.", 500);
   }
 }
+
+// Changes made here go on the back office's record, under the same role rules.
+export const POST = recorded("spacemap", post);

@@ -7,6 +7,7 @@ import { MODE_LABEL, checkStep, eventText, type ShipCheckMode } from "@/lib/role
 import { dealerNeeds, waited } from "@/lib/home";
 import type { LowLine } from "@/lib/operations";
 import { MAX_IDLE_MINUTES } from "@/lib/pins";
+import DealerPassword from "./DealerPassword";
 import DealerPins from "./DealerPins";
 import DealerReturns from "./DealerReturns";
 import DealerTeam from "./DealerTeam";
@@ -209,6 +210,7 @@ export default function DealerHome({
       )}
       {data.pins.ready && <DealerPins data={data} call={call} onData={onData} shared={shared} setShared={setShared} />}
       {data.team && <DealerTeam team={data.team} call={call} onData={onData} />}
+      <DealerPassword call={call} onData={onData} hasPin={data.pins.people.some((p) => p.me && p.has_pin)} />
       {data.rules.ready && manager && (
         <section aria-labelledby="dh-rules">
           <h2 id="dh-rules">Shop rules</h2>

@@ -92,3 +92,22 @@ test("setting or correcting a count is a manager's; receiving a shipment is not"
 test("everything else closed to staff keeps the plain refusal", () => {
   for (const a of ["order.return", "settings.save", "statements.pay", "dealer_user.save", "product.delete", "staff.list"]) assert.equal(whyNot("staff", a), NOT_ALLOWED, a);
 });
+
+test("changes on the other back-office pages are recorded by page, under the same rules", () => {
+  assert.equal(staffEventText({ user_name: "Kim", action: "spots:spot.save" }), "Kim changed the shelf map (spot.save)");
+  assert.equal(staffEventText({ user_name: "Kim", action: "catalog:details.save" }), "Kim edited the catalog (details.save)");
+  assert.equal(staffEventText({ user_name: "Kim", action: "capture:photo" }), "Kim captured a part photo (photo)");
+  assert.equal(staffEventText({ user_name: "Kim", action: "mystery:thing" }), "Kim did: mystery:thing");
+  assert.equal(whyNot("staff", "survey:part.set_qty", { product_id: "tee", qty: 9 }), COUNT_NEEDS_MANAGER, "the survey page can't be a side door to a count");
+  assert.equal(whyNot("manager", "survey:part.set_qty"), null);
+  assert.equal(whyNot("staff", "survey:location.create"), null, "a page's own action names don't collide with the closed families");
+  assert.equal(whyNot("staff", "spots:spot.assign"), null);
+  assert.equal(isRead("survey:capture.load"), true);
+  assert.equal(isRead("spots:spot.save"), false);
+});
+
+test("anyone with a named login can change their own password, and it goes on the record without the password", () => {
+  for (const role of ["staff", "manager", "owner"] as const) assert.equal(whyNot(role, "me.password", { current: "a", next: "b" }), null, role);
+  assert.equal(staffEventText({ user_name: "Kim", action: "me.password" }), "Kim changed their own password");
+  assert.deepEqual(auditDetail({ action: "me.password", current: "old-password-1", next: "new-password-2" }), {});
+});

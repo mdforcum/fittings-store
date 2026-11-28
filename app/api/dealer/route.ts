@@ -1,7 +1,7 @@
 // The dealer portal's API: a dealer signs in with its own login and sees only
 // orders with parts on its shelves, its pick lists and its statements.
 import { sameOrigin } from "@/lib/auth";
-import { currentDealer, dealerClearPin, dealerPinSwitch, dealerSetPin, dealerSignIn, dealerSignOut, type DealerSession } from "@/lib/dealer-session";
+import { currentDealer, dealerChangePassword, dealerClearPin, dealerPinSwitch, dealerSetPin, dealerSignIn, dealerSignOut, type DealerSession } from "@/lib/dealer-session";
 import { COUNT_DAY_CHOICES, countBins, countDaysKey, isLoose, looseId, readCountDays, withLastCounts, type CountBin, type CountOutcome } from "@/lib/counting";
 import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "@/lib/pins";
 import { okEmail } from "@/lib/operations";
@@ -553,6 +553,14 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     if (r.error) return bad(said(r));
     if (!(r.data ?? []).length) return bad("That person isn't on this dealership's list.", 404);
     await logEvent(db, s, event[0], { detail: event[1] });
+    return json({ ok: true, data: await load(db, s) });
+  }
+
+  // Anyone changes their own password ------------------------------------------------------
+  if (action === "password.change") {
+    const problem = await dealerChangePassword(db, s, typeof a.current === "string" ? a.current.slice(0, 200) : "", typeof a.next === "string" ? a.next.slice(0, 200) : "");
+    if (problem) return bad(problem);
+    await logEvent(db, s, "password_changed");
     return json({ ok: true, data: await load(db, s) });
   }
 

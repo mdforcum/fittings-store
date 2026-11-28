@@ -4,7 +4,7 @@
 //   manager or staff, so the record shows who did what.
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
-import { lockMinutes, makeToken, passwordTag, tokenSigned, tokenUser, verifyPassword } from "./passwords";
+import { hashPassword, lockMinutes, makeToken, passwordProblem, passwordTag, tokenSigned, tokenUser, verifyPassword } from "./passwords";
 import { adminDb, env } from "./server";
 import { OWNER, readStaffRole, type Me } from "./staff";
 
@@ -148,4 +148,38 @@ export function sameOrigin(req: Request): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * A named login changes its own password. The current one is asked for; every
+ * other device is signed out and this one stays signed in. The owner password
+ * isn't kept here (it is ADMIN_PASSWORD in the site's settings).
+ */
+export async function staffChangePassword(me: Me, current: string, next: string): Promise<string | null> {
+  const k = staffKey();
+  if (me.role === "owner" || !me.id) return "The owner password is set where the site is hosted, not here. Named logins change their own password here.";
+  if (!k) return "Please sign in again.";
+  const problem = passwordProblem(next);
+  if (problem) return problem;
+  if (next === current) return "Pick a new password, different from the one you have.";
+  const db = adminDb();
+  const r = await db.from("fittings_staff_users").select("*").eq("id", me.id).maybeSingle();
+  const u = r.error ? null : (r.data as StaffRow | null);
+  if (!u || u.disabled) return "Please sign in again.";
+  const locked = "Too many tries. Wait 15 minutes, then try again.";
+  if (u.locked_until && Date.parse(u.locked_until) > Date.now()) return locked;
+  if (!verifyPassword(current, u.password_hash)) {
+    const failed = (u.failed_logins ?? 0) + 1;
+    const wait = lockMinutes(failed);
+    await db
+      .from("fittings_staff_users")
+      .update({ failed_logins: wait ? 0 : failed, locked_until: wait ? new Date(Date.now() + wait * 60_000).toISOString() : null })
+      .eq("id", u.id);
+    return wait ? locked : "That isn't your current password.";
+  }
+  const hash = hashPassword(next);
+  const w = await db.from("fittings_staff_users").update({ password_hash: hash, failed_logins: 0, locked_until: null }).eq("id", u.id);
+  if (w.error) return "The password didn't save. Try again.";
+  (await cookies()).set(STAFF_COOKIE, makeToken(u.id, Date.now() + MAX_AGE_S * 1000, passwordTag(hash), k), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: MAX_AGE_S });
+  return null;
 }

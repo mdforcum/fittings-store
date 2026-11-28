@@ -5,6 +5,7 @@
 //   GET ?number=<OEM part number>     a stored build for that OEM hose
 //   GET ?admin=1                      requests and build points (back office)
 //   POST json { action: "admin.*" }   back office changes
+import { recorded } from "@/lib/staff-record";
 import { isAdmin, sameOrigin } from "@/lib/auth";
 import { numberNorm } from "@/lib/foundation";
 import { SchemaMissing } from "@/lib/foundation-server";
@@ -90,7 +91,7 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   if (!sameOrigin(req)) return bad("That request came from somewhere else.", 403);
   const type = req.headers.get("content-type") ?? "";
   if (type.startsWith("multipart/form-data")) return readPhotos(req);
@@ -279,3 +280,6 @@ async function adminAction(body: Record<string, unknown>): Promise<Response> {
     return bad("That did not save. Try again.", 500);
   }
 }
+
+// Changes made here go on the back office's record, under the same role rules.
+export const POST = recorded("hose", post);

@@ -16,7 +16,7 @@ import {
   type Shipment,
   type StockMove,
 } from "@/lib/admin-types";
-import { currentStaff, sameOrigin } from "@/lib/auth";
+import { currentStaff, sameOrigin, staffChangePassword } from "@/lib/auth";
 import { auditDetail, isRead, whyNot } from "@/lib/staff";
 import { logStaff, runStaff } from "@/lib/staff-server";
 import {
@@ -947,7 +947,13 @@ export async function POST(req: Request) {
   const refused = whyNot(me.role, action, body);
   if (refused) return json({ ok: false, message: refused }, 403);
   try {
-    const result = action.startsWith("staff.") ? await runStaff(action, body, db, me) : await run(action, body, db, origin);
+    let result: Record<string, unknown>;
+    if (action === "me.password") {
+      // Anyone with a named login changes their own password; it needs this request's cookies.
+      const problem = await staffChangePassword(me, typeof body.current === "string" ? body.current.slice(0, 200) : "", typeof body.next === "string" ? body.next.slice(0, 200) : "");
+      if (problem) return json({ ok: false, message: problem }, 400);
+      result = {};
+    } else result = action.startsWith("staff.") ? await runStaff(action, body, db, me) : await run(action, body, db, origin);
     // Every change goes on the record with who made it. Look-ups don't.
     if (!isRead(action)) await logStaff(db, me, action, auditDetail(body));
     return json({ ok: true, data: { ...(await loadData(db)), me }, result });

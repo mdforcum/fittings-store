@@ -139,7 +139,10 @@ async function loadHome(db: SupabaseClient): Promise<Record<string, unknown>> {
   for (const c of (counter.error ? [] : (counter.data ?? [])) as Array<Record<string, unknown>>) {
     if (typeof c.created_at === "string") sales.push({ at: c.created_at, cents: Number(c.total_cents ?? 0), kind: "counter" });
   }
+  // Returns a dealer has checked and nobody has refunded yet (supabase/add-return-checks.sql).
+  const checked = await db.from("fittings_return_checks").select("id", { count: "exact" }).eq("status", "checked").limit(1);
   return {
+    returns_checked: checked.error ? 0 : (checked.count ?? (checked.data ?? []).length),
     progress,
     low,
     sales,
