@@ -130,8 +130,12 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       const extra = `${Number(d.changed ?? 0) ? `, ${Number(d.changed)} changed` : ""}${Number(d.held ?? 0) ? `, ${Number(d.held)} waiting for a manager` : ""}`;
       return `${who} counted ${where}: ${n ? `${n} part${n === 1 ? "" : "s"}${extra}` : "empty"}`;
     }
+    case "return_started":
+      return `${who} started a return on${order}: ${Number(d.parts ?? 0)} part${Number(d.parts ?? 0) === 1 ? "" : "s"} brought back`;
     case "return_checked":
       return `${who} checked a return on${order}: ${String(d.back ?? 0)} of ${String(d.asked ?? "?")} came back`;
+    case "put_away":
+      return `${who} put ${String(d.name ?? "a part")} in bin ${String(d.bin ?? "?")}${d.was && d.was !== d.bin ? ` (it was in ${String(d.was)})` : ""}`;
     case "password_changed":
       return `${who} changed their own password`;
     case "team_added":

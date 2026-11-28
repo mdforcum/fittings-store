@@ -200,7 +200,7 @@ export default function Admin() {
             {loadError}
           </p>
         )}
-        {data && shown === "home" && <Home data={data} act={act} go={go} reload={reload} />}
+        {data && shown === "home" && <Home data={data} act={act} say={say} go={go} reload={reload} />}
         {data && shown === "inventory" && <Inventory data={data} act={act} say={say} reload={reload} />}
         {data && shown === "counter" && <Counter data={data} act={act} say={say} />}
         {data && shown === "alerts" && <Alerts data={data} act={act} say={say} />}

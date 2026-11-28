@@ -38,6 +38,8 @@ export function whyNot(role: StaffRole, action: string, payload: Record<string, 
   // Only the owner password manages the logins themselves; a manager may read the record.
   if (action.startsWith("staff.")) return role === "manager" && action === "staff.activity" ? null : NOT_ALLOWED;
   if (role === "manager") return null;
+  // Staff send a count; a manager answers it.
+  if (action === "count.decide") return "Only a manager can approve a count.";
   if (/^(price|margin|cost)\./.test(action)) return PRICE_NEEDS_MANAGER;
   // The survey page can set a part's count too.
   if (action === "qty.count" || action.startsWith("import.") || action === "survey:part.set_qty") return COUNT_NEEDS_MANAGER;
@@ -163,4 +165,8 @@ export function staffEventText(e: Pick<StaffEvent, "user_name" | "action">): str
   return `${who} ${ACTION_WORDS[e.action] ?? `did: ${e.action}`}`;
 }
 
+/** A count staff sent for a manager to approve. */
+export type StaffCount = { id: number; product_id: string; name: string; part_number: string; location_id: string | null; place: string; from_qty: number; to_qty: number; note: string; asked_name: string; asked_at: string };
+
+export const STAFF_COUNTS_NOT_SET_UP = "Run supabase/add-staff-counts.sql in the Supabase SQL Editor first.";
 export const STAFF_NOT_SET_UP = "Run supabase/add-staff-logins.sql in the Supabase SQL Editor first.";

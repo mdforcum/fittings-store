@@ -945,6 +945,9 @@ function StockHistory({
     }
   }
 
+  // Staff can't set a count: they send what they counted to a manager.
+  const [askQty, setAskQty] = useState("");
+  const [askAt, setAskAt] = useState("");
   async function recount(locationId: string, e: React.FocusEvent<HTMLInputElement>) {
     const n = Number(e.target.value.trim());
     const was = counts[locationId] ?? 0;
@@ -990,10 +993,44 @@ function StockHistory({
           </>
         )}
       </p>
-      {many && staff && (
-        <p className="hint" id="sh-staff">
-          A manager sets or corrects counts. You can still receive a shipment here.
-        </p>
+      {staff && (
+        <form
+          className="sh-ask"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const n = Number(askQty.trim());
+            if (askQty.trim() === "" || !Number.isInteger(n) || n < 0) return say("Enter what you counted as a whole number, 0 or more.", true);
+            const where = many ? askAt || locations[0]?.id : undefined;
+            const done = await act("count.ask", { id: product.id, qty: n, ...(where ? { location_id: where } : {}) });
+            if (done) {
+              say(`Sent to a manager: ${product.name} counted at ${n}. The count changes when they approve it.`);
+              setAskQty("");
+            }
+          }}
+        >
+          <p className="hint" id="sh-staff">
+            A manager sets or corrects counts. If this count is off, type what you counted and send it to a manager. You can still receive a shipment here.
+          </p>
+          {many && (
+            <label htmlFor="sh-ask-at">
+              Where
+              <select id="sh-ask-at" value={askAt || locations[0]?.id} onChange={(e) => setAskAt(e.target.value)}>
+                {locations.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label htmlFor="sh-ask-qty">
+            What I counted
+            <input id="sh-ask-qty" inputMode="numeric" autoComplete="off" value={askQty} onChange={(e) => setAskQty(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+          </label>
+          <button type="submit" className="btn ghost">
+            Send to a manager
+          </button>
+        </form>
       )}
       {many && (
         <div className="stock-places">

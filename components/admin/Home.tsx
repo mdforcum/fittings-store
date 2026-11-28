@@ -1,6 +1,7 @@
 "use client";
 // Back office Home: what needs doing now, sales at a glance, orders that cross
 // between Backroad Iron and its dealers, and the shortcuts this person picked.
+import StaffCounts from "./StaffCounts";
 import { useCallback, useEffect, useState } from "react";
 import type { AdminData } from "@/lib/admin-types";
 import { DEFAULT_SHORTCUTS, NAV_GROUPS, SHORTCUTS_KEY, SHORTCUT_LIMIT, TAB_NAMES, readShortcuts, toggleShortcut, type Tab } from "@/lib/admin-nav";
@@ -8,13 +9,13 @@ import { money } from "@/lib/catalog";
 import { alertsWaiting, networkOrders, orderNeeds, salesSummary, stockNeeds, waited, type PickProgress, type SaleRow, type SalesSpan } from "@/lib/home";
 import type { LowLine } from "@/lib/operations";
 import { NO_PLACES } from "@/lib/places";
-import type { Act } from "../Admin";
+import type { Say, Act } from "../Admin";
 
-type Props = { data: AdminData; act: Act; go: (t: Tab) => void; reload: () => Promise<void> };
+type Props = { data: AdminData; act: Act; say: Say; go: (t: Tab) => void; reload: () => Promise<void> };
 type Extra = { progress: PickProgress; low: LowLine[]; sales: SaleRow[]; capped: boolean; hoses: number; alerts: { queued: number; failed: number }; returnsChecked: number; at: number };
 type Tone = "todo" | "bad" | "clear";
 
-export default function Home({ data, act, go, reload }: Props) {
+export default function Home({ data, act, say, go, reload }: Props) {
   const [extra, setExtra] = useState<Extra | null>(null);
   const [busy, setBusy] = useState(false);
   const [shortcuts, setShortcuts] = useState<Tab[]>(DEFAULT_SHORTCUTS);
@@ -158,6 +159,8 @@ export default function Home({ data, act, go, reload }: Props) {
           </div>
         )}
       </section>
+
+      {data.me?.role !== "staff" && <StaffCounts act={act} say={say} />}
 
       <section aria-labelledby="home-needs">
         <h2 id="home-needs">Needs you now</h2>

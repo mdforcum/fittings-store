@@ -953,7 +953,7 @@ export async function POST(req: Request) {
       const problem = await staffChangePassword(me, typeof body.current === "string" ? body.current.slice(0, 200) : "", typeof body.next === "string" ? body.next.slice(0, 200) : "");
       if (problem) return json({ ok: false, message: problem }, 400);
       result = {};
-    } else result = action.startsWith("staff.") ? await runStaff(action, body, db, me) : await run(action, body, db, origin);
+    } else result = action.startsWith("staff.") || action.startsWith("count.") ? await runStaff(action, body, db, me) : await run(action, body, db, origin);
     // Every change goes on the record with who made it. Look-ups don't.
     if (!isRead(action)) await logStaff(db, me, action, auditDetail(body));
     return json({ ok: true, data: { ...(await loadData(db)), me }, result });

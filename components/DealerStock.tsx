@@ -9,6 +9,7 @@ import { money } from "@/lib/catalog";
 import { EMPTY_INDEX, smartSearch, type LookupBin, type LookupIndex, type PhotoRead } from "@/lib/lookup";
 import { IMPORT_LIMIT, dealerCountLines, importPlan, parseCsv } from "@/lib/operations";
 import DealerCount from "./DealerCount";
+import DealerPutAway from "./DealerPutAway";
 import PartFinder from "./PartFinder";
 
 type Reply = { ok: boolean; message?: string; result?: Record<string, unknown> };
@@ -34,6 +35,8 @@ export default function DealerStock({
 }) {
   // Counting bin by bin takes over the tab until the person goes back.
   const [counting, setCounting] = useState(false);
+  // So does putting parts in bins by scan.
+  const [putting, setPutting] = useState(false);
   const [stock, setStock] = useState<PortalStock | null>(null);
   const [loc, setLoc] = useState(locations[0]?.id ?? "");
   const [q, setQ] = useState("");
@@ -154,6 +157,8 @@ export default function DealerStock({
 
   if (!stock) return <p className={note?.bad ? "err" : "hint"}>{note?.text ?? "Loading your stock…"}</p>;
   if (!locations.length) return <p className="empty">No location is set up for you yet. Email Backroad Iron to add one.</p>;
+  if (putting)
+    return <DealerPutAway locations={locations} parts={stock.products.map((p) => ({ id: p.id, name: p.name, part_number: p.part_number }))} index={index} call={call} onBack={() => setPutting(false)} />;
   if (counting)
     return (
       <DealerCount
@@ -178,6 +183,9 @@ export default function DealerStock({
         <span className="inline">
           <button type="button" className="btn ghost" onClick={() => setCounting(true)}>
             Count bin by bin
+          </button>
+          <button type="button" className="btn ghost" onClick={() => setPutting(true)}>
+            Put parts in bins
           </button>
           <a className="btn ghost" href="/dealer/labels" target="_blank" rel="noopener">
             Print bin labels

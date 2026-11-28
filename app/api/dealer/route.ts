@@ -6,7 +6,8 @@ import { COUNT_DAY_CHOICES, countBins, countDaysKey, isLoose, looseId, readCount
 import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "@/lib/pins";
 import { okEmail } from "@/lib/operations";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
-import { readCheck, returnCheckProblem, type ReturnCheck } from "@/lib/return-checks";
+import { ELSEWHERE } from "@/lib/putaway";
+import { askProblem, askable, readCheck, returnCheckProblem, type ReturnCheck } from "@/lib/return-checks";
 import { OWNERS_ONLY, ownerProblem, ownersReady, readTeam, teamProblem, type TeamChange, type TeamPerson } from "@/lib/team";
 import type { ShipFrom } from "@/lib/admin-types";
 import { saveLabelStyles } from "@/lib/bin-labels-server";
@@ -101,6 +102,8 @@ export type PortalData = {
   pull_ready: boolean;
   /** Returns Backroad Iron has asked this dealer to check (supabase/add-return-checks.sql), with the order's number. */
   returns: Array<ReturnCheck & { order_number: number | null }>;
+  /** True once supabase/add-return-checks.sql has run: a dealer can start a return for parts brought back to it. */
+  returns_ready: boolean;
   /** PIN switching on a shared scanner (supabase/add-dealer-pins.sql): who can take over, and when an idle scanner asks. */
   pins: { ready: boolean; idle_minutes: number; people: Person[] };
 };
@@ -169,6 +172,7 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
     waiting,
     pull_ready: false,
     returns,
+    returns_ready: !rc.error,
     pins,
   };
   if (!mine.length) return base;
@@ -480,6 +484,41 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     return json({ ok: true, data: await load(db, s) });
   }
 
+  // A customer brought parts back to the dealer: anyone here starts the return -------------
+  if (action === "return.start") {
+    if (!isId(a.order_id) || !isId(a.location_id)) return bad("Pick the order.");
+    const mine = (await myLocations(db, s)).map((l) => l.id);
+    if (!mine.includes(a.location_id)) return bad("That isn't one of your locations.", 403);
+    const [ord, al, ret, openNow] = await Promise.all([
+      db.from("fittings_orders").select("id, number, status, items:fittings_order_items(product_id, name, part_number)").eq("id", a.order_id).maybeSingle(),
+      db.from("fittings_allocations").select("product_id, location_id, qty").eq("order_id", a.order_id),
+      db.from("fittings_returns").select("product_id, location_id, qty").eq("order_id", a.order_id),
+      db.from("fittings_return_checks").select("id").eq("order_id", a.order_id).eq("location_id", a.location_id).in("status", ["waiting", "checked"]).limit(1),
+    ]);
+    if (openNow.error) return bad("Returns from the dealer page aren't set up yet.");
+    if (ord.error || !ord.data || al.error) return bad("That order could not be found.", 404);
+    const o = ord.data as { number: number; status: string; items: Array<{ product_id: string; name: string; part_number: string | null }> };
+    if (!["paid", "shipped"].includes(o.status)) return bad("Only a paid or shipped order can have parts come back.");
+    if ((openNow.data ?? []).length) return bad("A return on this order is already being checked. Finish that one first.");
+    const lines = (Array.isArray(a.lines) ? (a.lines as Payload[]) : []).slice(0, 200).map((l) => ({ product_id: str(l?.product_id, 80), qty: typeof l?.qty === "number" && Number.isInteger(l.qty) ? l.qty : 0 })).filter((l) => l.product_id && l.qty !== 0);
+    const item = (id: string) => o.items.find((i) => i.product_id === id);
+    // Only what this dealer pulled for the order, less what already came back, can be returned here.
+    const problem = askProblem(lines, askable((al.data ?? []) as Array<{ product_id: string; location_id: string; qty: number }>, (ret.error ? [] : (ret.data ?? [])) as Array<{ product_id: string; location_id: string | null; qty: number }>, a.location_id), (id) => item(id)?.name ?? "That part");
+    if (problem) return bad(problem.replace(/that dealer's shelf/g, "your shelf"));
+    const reason = str(a.reason, 160);
+    const r = await db.from("fittings_return_checks").insert({
+      order_id: a.order_id,
+      dealer_id: s.dealer.id,
+      location_id: a.location_id,
+      lines: lines.map((l) => ({ product_id: l.product_id, name: item(l.product_id)?.name ?? l.product_id, part_number: item(l.product_id)?.part_number ?? "", qty: l.qty })),
+      // Says where the return began, so Backroad Iron knows nobody there asked for it.
+      reason: `Brought back to ${s.dealer.name} (started by ${s.user.name || s.user.email})${reason ? `: ${reason}` : ""}`.slice(0, 200),
+    });
+    if (r.error) return bad(/duplicate|23505/.test(`${r.error.code} ${r.error.message}`) ? "A return on this order is already being checked. Finish that one first." : "The return didn't start. Try again.");
+    await logEvent(db, s, "return_started", { order_id: a.order_id, location_id: a.location_id, detail: { parts: lines.reduce((n, l) => n + l.qty, 0) } });
+    return json({ ok: true, data: await load(db, s) });
+  }
+
   // A manager checks a return Backroad Iron asked about ------------------------------------
   if (action === "return.decide") {
     const id = typeof a.id === "number" && Number.isInteger(a.id) ? a.id : 0;
@@ -671,6 +710,32 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     const seen = ev.error ? bins : withLastCounts(bins, (ev.data ?? []) as Array<{ created_at: string; user_name: string; detail: Record<string, unknown> | null }>);
     return json({ ok: true, result: { bins: seen satisfies CountBin[], days: readCountDays(days), tracked: !ev.error } });
   }
+  // Put-away: a part is given a bin on this dealer's own shelf map ------------------------
+  if (action === "bin.assign") {
+    const productId = str(a.product_id, 80);
+    if (!productId || !isId(a.bin_id)) return bad("Pick the part and the bin.");
+    const mine = (await myLocations(db, s)).filter((l) => l.active).map((l) => l.id);
+    const [sp, pr] = await Promise.all([db.from("fittings_shelf_spots").select("*").limit(20000), db.from("fittings_products").select("id, name, part_number, spot_id").eq("id", productId).maybeSingle()]);
+    if (sp.error || pr.error) return bad("The shelf map could not be loaded. Try again.");
+    if (!pr.data) return bad("That part could not be found.", 404);
+    const spots = (sp.data ?? []) as Array<Spot & { location_id?: string | null }>;
+    const shop = (spotId: string) => (spotPath(spots, spotId)[0] as (Spot & { location_id?: string | null }) | undefined)?.location_id ?? null;
+    const path = spotPath(spots, a.bin_id);
+    if (!path.length || !mine.includes(shop(a.bin_id) ?? "")) return bad("That bin isn't on your shelf map.", 403);
+    const p = pr.data as { id: string; name: string; part_number: string | null; spot_id: string | null };
+    // One part has one bin for now. A part binned at someone else's shop stays there.
+    const wasPath = p.spot_id ? spotPath(spots, p.spot_id) : [];
+    if (wasPath.length && !mine.includes(shop(p.spot_id as string) ?? "")) return bad(ELSEWHERE, 409);
+    const bin = spotCode(path);
+    const was = wasPath.length ? spotCode(wasPath) : null;
+    if (p.spot_id !== a.bin_id) {
+      const r = await db.from("fittings_products").update({ spot_id: a.bin_id }).eq("id", productId);
+      if (r.error) return bad("That didn't save. Try again.");
+      await logEvent(db, s, "put_away", { location_id: shop(a.bin_id) ?? undefined, detail: { product_id: productId, name: p.name, bin, was } });
+    }
+    return json({ ok: true, result: { name: p.name, part_number: p.part_number ?? "", bin, was } });
+  }
+
   if (action === "count.days.save") {
     if (s.user.role !== "manager") return bad("Only a manager can change how often bins are counted.", 403);
     const days = typeof a.days === "number" && COUNT_DAY_CHOICES.includes(a.days) ? a.days : 0;

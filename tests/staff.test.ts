@@ -111,3 +111,15 @@ test("anyone with a named login can change their own password, and it goes on th
   assert.equal(staffEventText({ user_name: "Kim", action: "me.password" }), "Kim changed their own password");
   assert.deepEqual(auditDetail({ action: "me.password", current: "old-password-1", next: "new-password-2" }), {});
 });
+
+test("staff send a count; only a manager answers it", () => {
+  assert.equal(whyNot("staff", "count.ask", { id: "tee", qty: 4 }), null);
+  assert.equal(whyNot("staff", "count.list"), null);
+  assert.equal(whyNot("staff", "count.decide", { id: 1, approve: true }), "Only a manager can approve a count.");
+  assert.equal(whyNot("manager", "count.decide", { id: 1, approve: true }), null);
+  assert.equal(whyNot("owner", "count.decide", { id: 1, approve: true }), null);
+  assert.equal(isRead("count.list"), true);
+  assert.equal(isRead("count.ask"), false);
+  assert.equal(staffEventText({ user_name: "Kim", action: "count.ask" }), "Kim sent a count to a manager");
+  assert.equal(staffEventText({ user_name: "Max", action: "count.decide" }), "Max answered a count sent by staff");
+});

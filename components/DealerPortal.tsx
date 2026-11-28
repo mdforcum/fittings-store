@@ -9,6 +9,7 @@ import { DEALER_REFRESH_MINUTES } from "@/lib/operations";
 import { LOCKED_KEY, SHARED_KEY, idleDue } from "@/lib/pins";
 import { OVERRIDE_MIN, checkStep, type DealerRules, type Role } from "@/lib/roles";
 import DealerHome from "./DealerHome";
+import DealerStartReturn from "./DealerStartReturn";
 import DealerSwitch from "./DealerSwitch";
 import DealerPull, { forgetPullData } from "./DealerPull";
 import DealerStock from "./DealerStock";
@@ -385,10 +386,12 @@ function OrderCard({
   me,
   rules,
   saved,
+  returnsOn,
+  returning,
   onData,
   onShip,
   onBought,
-}: { o: PortalOrder; locations: PortalData["locations"]; labels: boolean; me: Me; rules: DealerRules; saved: boolean; onData: (d: PortalData) => void } & ShipFns) {
+}: { o: PortalOrder; locations: PortalData["locations"]; labels: boolean; me: Me; rules: DealerRules; saved: boolean; /** A dealer can start a return here. */ returnsOn: boolean; /** Locations with a return on this order waiting for a manager's check. */ returning: string[]; onData: (d: PortalData) => void } & ShipFns) {
   const locs = [...new Set(o.lines.map((l) => l.location_id))];
   const name = (id: string) => locations.find((l) => l.id === id)?.name ?? "";
   const pickup = o.ship_method === "pickup";
@@ -413,6 +416,8 @@ function OrderCard({
                 </p>
                 {done.has_label && <LabelLink orderId={o.id} loc={loc} />}
                 {done.has_label && <p className="hint po-wrong">Bought the wrong label? Email Backroad Iron and we&apos;ll void it.</p>}
+                {returnsOn && !returning.includes(loc) && <DealerStartReturn o={o} loc={loc} call={call} onData={onData} />}
+                {returning.includes(loc) && <p className="hint">A return on this order is waiting for a manager&apos;s check, under Returns to check on Home.</p>}
               </div>
             ) : (
               <CheckGate o={o} loc={loc} me={me} rules={rules} onData={onData}>
@@ -764,6 +769,8 @@ export default function DealerPortal() {
               me={data.me}
               rules={data.rules}
               saved={data.pull_ready}
+              returnsOn={data.returns_ready}
+              returning={data.returns.filter((c) => c.order_id === o.id).map((c) => c.location_id)}
               onData={(d) => {
                 setData(d);
                 setMessage("");

@@ -807,6 +807,14 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
 .who-line { display: none; margin: 10px 0 0; }
 /* A named login always sees who it is, with the way to change its password. */
 .who-line.who-named { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sr { display: grid; gap: 8px; justify-items: start; margin-top: 8px; }
+.sr p { margin: 0; }
+.sr .btn { min-height: 48px; }
+.sh-ask { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 12px; border: 1px solid var(--rule); border-left: 6px solid var(--zinc); background: var(--surface); margin: 10px 0; }
+.sh-ask p { margin: 0; flex: 1 0 100%; }
+.sh-ask label { display: grid; gap: 4px; font-weight: 600; }
+.sh-ask input { width: 7rem; }
+.sh-ask input, .sh-ask select, .sh-ask .btn { min-height: 48px; }
 .my-password { display: grid; gap: 12px; margin-top: 12px; justify-items: start; }
 .my-password h2, .my-password p { margin: 0; }
 .my-password .two { width: 100%; }
