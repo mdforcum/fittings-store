@@ -13,6 +13,7 @@ import { env, setConfig } from "./server";
 import { refundLabel, type RefundStatus } from "./shippo";
 import { getStripe } from "./payments";
 import { onhandMap } from "./places";
+import { RETURN_CHECKS_NOT_SET_UP, askProblem, askable, backLines, readCheck, sameLines } from "./return-checks";
 import { readRole } from "./roles";
 import { expandParts, type PickKitItem, type PickMark, type PickOrderItem, type PickProduct } from "./picking";
 import { pulledByDealers, type PickProgress, type SaleRow } from "./home";
@@ -195,6 +196,23 @@ export async function runOps(action: string, a: Payload, db: SupabaseClient): Pr
       if (!lines.length && amount === 0 && !cancel) fail("Pick parts coming back, a refund, or both.");
       const allBack = o.items.every((i) => (out[i.product_id] ?? 0) - (lines.find((l) => l.product_id === i.product_id)?.qty ?? 0) <= 0);
 
+      // A dealer's check on these parts comes first: the dealer has already put the good ones
+      // back on its shelf, so this return must use its answer and must not restock again.
+      let viaCheck = false;
+      if (lines.length) {
+        const rc = await db.from("fittings_return_checks").select("*").eq("order_id", orderId).in("status", ["waiting", "checked"]);
+        const open = (rc.error ? [] : ((rc.data ?? []) as Array<Record<string, unknown>>)).map(readCheck);
+        const touches = (c: { lines: Array<{ product_id: string }> }) => c.lines.some((l) => lines.some((x) => x.product_id === l.product_id));
+        const used = typeof a.check_id === "number" ? open.find((c) => c.id === a.check_id) : undefined;
+        if (typeof a.check_id === "number" && (!used || used.status !== "checked")) fail("That dealer check isn't ready to use. Reload and look again.");
+        if (open.some((c) => c.status === "waiting" && touches(c))) fail("A dealer is still checking these parts. Wait for its answer, or cancel the ask first.");
+        if (open.some((c) => c.status === "checked" && touches(c) && c.id !== used?.id)) fail("A dealer has checked these parts. Use the dealer's answer on the return panel, so the parts aren't put back twice.");
+        if (used) {
+          if (!sameLines(lines, backLines(used))) fail("Record just the parts the dealer said came back, in the numbers the dealer gave.");
+          viaCheck = true;
+        }
+      }
+
       // Money first: if Stripe says no, nothing else changes.
       let refundId: string | null = null;
       if (amount! > 0) {
@@ -220,13 +238,77 @@ export async function runOps(action: string, a: Payload, db: SupabaseClient): Pr
         const r = await db.rpc("fittings_return_items", {
           p_order_id: orderId,
           p_items: lines,
-          p_restock: a.restock !== false,
+          p_restock: viaCheck ? false : a.restock !== false,
           p_reason: str(a.reason, 200),
           p_restock_shipping: allBack && a.refund_shipping === true,
         });
         if (r.error) fail(`${amount ? "The refund went through, but the" : "The"} parts weren't put back: ${r.error.message}`);
       }
+      // This return used a dealer's check: the check is finished.
+      if (viaCheck) {
+        await db.from("fittings_return_checks").update({ status: "done", closed_at: new Date().toISOString() }).eq("id", a.check_id as number).eq("order_id", orderId).eq("status", "checked");
+      }
       return { refunded_cents: amount, returned: lines.reduce((s, l) => s + l.qty, 0) };
+    }
+
+    // A dealer checks a return before it is refunded -------------------------------------------
+    case "return.checks": {
+      if (!isId(a.order_id)) fail("Pick the order.");
+      const r = await db.from("fittings_return_checks").select("*").eq("order_id", a.order_id as string).order("id", { ascending: false }).limit(50);
+      // Before supabase/add-return-checks.sql has run there is nothing to show, and nothing to ask.
+      if (r.error) return { ready: false, checks: [] };
+      return { ready: true, checks: ((r.data ?? []) as Array<Record<string, unknown>>).map(readCheck) };
+    }
+
+    case "return.ask": {
+      if (!isId(a.order_id) || !isId(a.location_id)) fail("Pick the order and the dealer's location.");
+      const [ord, loc, st, al, ret] = await Promise.all([
+        db.from("fittings_orders").select("id, status, items:fittings_order_items(product_id, name, part_number)").eq("id", a.order_id as string).maybeSingle(),
+        db.from("fittings_locations").select("id, dealer_id").eq("id", a.location_id as string).maybeSingle(),
+        db.from("fittings_settings").select("*").eq("id", 1).maybeSingle(),
+        db.from("fittings_allocations").select("product_id, location_id, qty").eq("order_id", a.order_id as string),
+        db.from("fittings_returns").select("product_id, location_id, qty").eq("order_id", a.order_id as string),
+      ]);
+      if (ord.error || !ord.data) fail("That order was not found.");
+      const o = ord.data as { status: string; items: Array<{ product_id: string; name: string; part_number: string | null }> };
+      if (!["paid", "shipped"].includes(o.status)) fail("Only a paid or shipped order can have parts come back.");
+      const dealerId = (loc.data as { dealer_id?: string | null } | null)?.dealer_id;
+      if (!dealerId) fail("That location has no dealer to ask.");
+      if (dealerId === (st.data as { house_dealer_id?: string | null } | null)?.house_dealer_id) fail("That's a Backroad Iron shelf. Record the return here; there is no dealer to ask.");
+      if (missing(al.error) || missing(ret.error)) fail(NOT_SET_UP);
+      const lines = (Array.isArray(a.lines) ? a.lines : []).map((l: Payload) => ({ product_id: str(l?.product_id, 80), qty: int(l?.qty) ?? 0 })).filter((l) => l.product_id && l.qty !== 0);
+      const item = (id: string) => o.items.find((i) => i.product_id === id);
+      const problem = askProblem(lines, askable((al.data ?? []) as Array<{ product_id: string; location_id: string; qty: number }>, (ret.data ?? []) as Array<{ product_id: string; location_id: string | null; qty: number }>, a.location_id as string), (id) => item(id)?.name ?? id);
+      if (problem) fail(problem);
+      const ALREADY = "This dealer is already checking a return on this order. Wait for the answer, or cancel that ask first.";
+      const openNow = await db.from("fittings_return_checks").select("id").eq("order_id", a.order_id as string).eq("location_id", a.location_id as string).in("status", ["waiting", "checked"]).limit(1);
+      if (missing(openNow.error)) fail(RETURN_CHECKS_NOT_SET_UP);
+      if ((openNow.data ?? []).length) fail(ALREADY);
+      const r = await db.from("fittings_return_checks").insert({
+        order_id: a.order_id,
+        dealer_id: dealerId,
+        location_id: a.location_id,
+        lines: lines.map((l) => ({ product_id: l.product_id, name: item(l.product_id)?.name ?? l.product_id, part_number: item(l.product_id)?.part_number ?? "", qty: l.qty })),
+        reason: str(a.reason, 200),
+      });
+      if (r.error) {
+        // The database allows one open ask per order and location, whoever gets there first.
+        if (r.error.code === "23505" || /duplicate/.test(r.error.message)) fail(ALREADY);
+        if (missing(r.error)) fail(RETURN_CHECKS_NOT_SET_UP);
+        fail(r.error.message);
+      }
+      return {};
+    }
+
+    case "return.check.close": {
+      const id = int(a.id);
+      if (id == null || id < 1) fail("Pick the return check.");
+      // Cancel an ask nobody has answered, or finish one the dealer has checked.
+      const from = a.cancel === true ? "waiting" : "checked";
+      const r = await db.from("fittings_return_checks").update({ status: a.cancel === true ? "cancelled" : "done", closed_at: new Date().toISOString() }).eq("id", id!).eq("status", from).select("id");
+      if (r.error) fail(missing(r.error) ? RETURN_CHECKS_NOT_SET_UP : r.error.message);
+      if (!(r.data ?? []).length) fail(a.cancel === true ? "The dealer has already answered that one." : "That check isn't waiting to be finished.");
+      return {};
     }
 
     // Counter sales --------------------------------------------------------------------------

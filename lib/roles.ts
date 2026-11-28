@@ -130,6 +130,8 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       const extra = `${Number(d.changed ?? 0) ? `, ${Number(d.changed)} changed` : ""}${Number(d.held ?? 0) ? `, ${Number(d.held)} waiting for a manager` : ""}`;
       return `${who} counted ${where}: ${n ? `${n} part${n === 1 ? "" : "s"}${extra}` : "empty"}`;
     }
+    case "return_checked":
+      return `${who} checked a return on${order}: ${String(d.back ?? 0)} of ${String(d.asked ?? "?")} came back`;
     case "switched":
       return d.from && d.from !== who ? `${who} took over from ${String(d.from)} with a PIN` : `${who} carried on with a PIN`;
     case "pin_set":

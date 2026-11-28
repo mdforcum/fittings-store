@@ -1,4 +1,6 @@
 "use client";
+import ReturnChecks from "./ReturnChecks";
+import { backLines, type ReturnCheck } from "@/lib/return-checks";
 import { useState } from "react";
 import type { AdminData, Order, OrderCharge, ParcelPreset, RateQuote } from "@/lib/admin-types";
 import { CORE_FULL_DAYS, CORE_PARTIAL_DAYS, coreCredit, storeDate } from "@/lib/checkout-rules";
@@ -318,7 +320,7 @@ function OrderCard({ o, data, act, say }: { o: Order; data: AdminData; act: Act;
           </button>
         </div>
       )}
-      {returning && <ReturnPanel o={o} cancelling={returning === "cancel"} act={act} say={say} onDone={() => setReturning("")} />}
+      {returning && <ReturnPanel o={o} data={data} cancelling={returning === "cancel"} act={act} say={say} onDone={() => setReturning("")} />}
 
       {labelUrl.startsWith("https://") && (
         <p>
@@ -527,7 +529,9 @@ function CoreLine({ c, sold, tz, act, say }: { c: OrderCharge; sold: Date; tz: s
  * Parts coming back, a refund, or both. Puts parts back on the shelf they
  * came from, refunds the card through Stripe, and reverses dealer lines.
  */
-function ReturnPanel({ o, cancelling, act, say, onDone }: { o: Order; cancelling: boolean; act: Act; say: Say; onDone: () => void }) {
+function ReturnPanel({ o, data, cancelling, act, say, onDone }: { o: Order; data: AdminData; cancelling: boolean; act: Act; say: Say; onDone: () => void }) {
+  // A dealer's check being used for this return: its numbers are fixed and nothing is restocked again.
+  const [check, setCheck] = useState<ReturnCheck | null>(null);
   const out = stillOut(o.items, o.returned ?? []);
   const ids = [...new Set(o.items.map((i) => i.product_id))];
   const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(ids.map((id) => [id, cancelling ? String(out[id] ?? 0) : "0"])));
@@ -557,7 +561,7 @@ function ReturnPanel({ o, cancelling, act, say, onDone }: { o: Order; cancelling
     if (badAmount) return say(`Enter a refund from $0 to ${money(plan.left)}.`, true);
     if (!lines.length && typed === 0 && !cancelling) return say("Pick parts coming back, a refund, or both.", true);
     setBusy(true);
-    const done = await act("order.return", { order_id: o.id, lines, restock, refund_shipping: withShipping, refund_cents: typed, reason, cancel: cancelling });
+    const done = await act("order.return", { order_id: o.id, lines, restock: check ? false : restock, refund_shipping: withShipping, refund_cents: typed, reason, cancel: cancelling, ...(check ? { check_id: check.id } : {}) });
     setBusy(false);
     if (done) {
       say(
@@ -589,7 +593,7 @@ function ReturnPanel({ o, cancelling, act, say, onDone }: { o: Order; cancelling
               <input
                 id={`rq-${o.id}-${id}`}
                 inputMode="numeric"
-                disabled={!left}
+                disabled={!left || !!check}
                 value={qty[id] ?? "0"}
                 onChange={(e) => {
                   setQty({ ...qty, [id]: e.target.value.replace(/\D/g, "") });
@@ -600,9 +604,35 @@ function ReturnPanel({ o, cancelling, act, say, onDone }: { o: Order; cancelling
           );
         })}
       </ul>
+      {!cancelling && (
+        <ReturnChecks
+          o={o}
+          data={data}
+          lines={lines}
+          reason={reason}
+          act={act}
+          say={say}
+          onUse={(c) => {
+            const back = Object.fromEntries(backLines(c).map((l) => [l.product_id, String(l.qty)]));
+            setQty(Object.fromEntries(ids.map((id) => [id, back[id] ?? "0"])));
+            setAmount(null);
+            setCheck(c);
+            if (!reason && c.reason) setReason(c.reason);
+          }}
+        />
+      )}
+      {check && (
+        <p className="hint" role="status">
+          Using the dealer&apos;s answer: the numbers above are what came back.{" "}
+          <button type="button" className="btn ghost sm" onClick={() => setCheck(null)}>
+            Stop using it
+          </button>
+        </p>
+      )}
       <div className="loc-ticks">
         <label>
-          <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} /> Put the parts back on the shelf
+          <input type="checkbox" checked={check ? false : restock} disabled={!!check} onChange={(e) => setRestock(e.target.checked)} /> Put the parts back on the shelf
+          {check ? " (the dealer already did)" : ""}
         </label>
         <label>
           <input

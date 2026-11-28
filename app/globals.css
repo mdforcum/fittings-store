@@ -801,6 +801,23 @@ label.btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .po-override input { width: 100%; min-width: 0; box-sizing: border-box; }
 .dh-waiting li { align-items: center; }
 .dh-rules { display: grid; gap: 8px; justify-items: start; }
+/* A dealer checks a return before the refund. */
+.dr-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.dr-check { display: grid; gap: 10px; }
+.dr-check p { margin: 0; }
+.dr-lines { margin: 0; padding-left: 20px; }
+.dr-form { display: grid; gap: 12px; justify-items: start; }
+.dr-form > label { display: grid; gap: 4px; font-weight: 600; width: 100%; max-width: 480px; }
+.dr-line { display: grid; gap: 6px; width: 100%; padding: 10px 12px; border: 1px solid var(--rule); background: var(--bg); }
+.dr-line > label:first-child { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; font-weight: 600; }
+.dr-line > label:first-child > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.dr-line input:not([type=checkbox]) { width: 7rem; min-height: 48px; font-size: 1.2rem; text-align: center; }
+.dr-fit { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.dr-fit input { width: 22px; height: 22px; flex: none; }
+.dr-form .btn, .dr-form > label input { min-height: 48px; }
+.rc { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--rule); border-left: 6px solid var(--zinc); background: var(--surface); }
+.rc h4, .rc p { margin: 0; }
+.rc-loc { display: grid; gap: 8px; justify-items: start; }
 /* Counting bin by bin. */
 .dc p { margin: 0; }
 .dc-scan { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }

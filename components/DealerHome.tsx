@@ -8,6 +8,7 @@ import { dealerNeeds, waited } from "@/lib/home";
 import type { LowLine } from "@/lib/operations";
 import { MAX_IDLE_MINUTES } from "@/lib/pins";
 import DealerPins from "./DealerPins";
+import DealerReturns from "./DealerReturns";
 import InstallHint from "./InstallHint";
 
 type Reply = { ok: boolean; message?: string; data?: PortalData; result?: Record<string, unknown> };
@@ -147,6 +148,8 @@ export default function DealerHome({
           {note.text}
         </p>
       )}
+
+      <DealerReturns data={data} call={call} onData={onData} />
 
       {data.rules.ready && data.waiting.length > 0 && (
         <section aria-labelledby="dh-counts">

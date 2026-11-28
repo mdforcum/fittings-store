@@ -4,6 +4,7 @@ import { sameOrigin } from "@/lib/auth";
 import { currentDealer, dealerClearPin, dealerPinSwitch, dealerSetPin, dealerSignIn, dealerSignOut, type DealerSession } from "@/lib/dealer-session";
 import { COUNT_DAY_CHOICES, countBins, countDaysKey, isLoose, looseId, readCountDays, withLastCounts, type CountBin, type CountOutcome } from "@/lib/counting";
 import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "@/lib/pins";
+import { readCheck, returnCheckProblem, type ReturnCheck } from "@/lib/return-checks";
 import type { ShipFrom } from "@/lib/admin-types";
 import { saveLabelStyles } from "@/lib/bin-labels-server";
 import { LABELS_KEY, QUOTE_MINUTES, labelCharge, packageGuess, parcelFrom, quoteKey, readLabels, readQuote, signQuote, type PartShipping } from "@/lib/labels";
@@ -93,19 +94,30 @@ export type PortalData = {
   waiting: PortalWaiting[];
   /** Check-offs are saved (supabase/add-pull-marks.sql has run); otherwise they last only on this screen. */
   pull_ready: boolean;
+  /** Returns Backroad Iron has asked this dealer to check (supabase/add-return-checks.sql), with the order's number. */
+  returns: Array<ReturnCheck & { order_number: number | null }>;
   /** PIN switching on a shared scanner (supabase/add-dealer-pins.sql): who can take over, and when an idle scanner asks. */
   pins: { ready: boolean; idle_minutes: number; people: Person[] };
 };
 
 async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
-  const [lo, st, lab, every, dl, pp] = await Promise.all([
+  const [lo, st, lab, every, dl, pp, rc] = await Promise.all([
     db.from("fittings_locations").select("id, name, code").eq("dealer_id", s.dealer.id).eq("kind", "store").order("sort"),
     db.from("fittings_settings").select("email").eq("id", 1).maybeSingle(),
     getConfig<unknown>(db, LABELS_KEY),
     getConfig<unknown>(db, DEALER_REFRESH_KEY),
     db.from("fittings_dealers").select("*").eq("id", s.dealer.id).maybeSingle(),
     db.from("fittings_dealer_users").select("*").eq("dealer_id", s.dealer.id).limit(500),
+    db.from("fittings_return_checks").select("*").eq("dealer_id", s.dealer.id).eq("status", "waiting").order("id").limit(200),
   ]);
+  // Returns waiting for this dealer's check. Before the database change has run there are none.
+  const checks = (rc.error ? [] : ((rc.data ?? []) as Array<Record<string, unknown>>)).map(readCheck);
+  const numbers = new Map<string, number>();
+  if (checks.length) {
+    const on = await db.from("fittings_orders").select("id, number").in("id", [...new Set(checks.map((c) => c.order_id))]);
+    for (const o of (on.data ?? []) as Array<{ id: string; number: number }>) numbers.set(o.id, o.number);
+  }
+  const returns: PortalData["returns"] = checks.map((c) => ({ ...c, order_number: numbers.get(c.order_id) ?? null }));
   // Only names, roles and whether a PIN is set ever leave the server.
   const peopleRows = (pp.error ? [] : (pp.data ?? [])) as Array<Record<string, unknown>>;
   const dealerRow = dl.error ? null : (dl.data as Record<string, unknown> | null);
@@ -150,6 +162,7 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
     rules,
     waiting,
     pull_ready: false,
+    returns,
     pins,
   };
   if (!mine.length) return base;
@@ -458,6 +471,17 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     const r = await db.from("fittings_dealers").update(change).eq("id", s.dealer.id);
     if (r.error) return bad("The shop rules aren't set up yet.");
     await logEvent(db, s, "rules", { detail: change });
+    return json({ ok: true, data: await load(db, s) });
+  }
+
+  // A manager checks a return Backroad Iron asked about ------------------------------------
+  if (action === "return.decide") {
+    const id = typeof a.id === "number" && Number.isInteger(a.id) ? a.id : 0;
+    if (!id) return bad("Pick the return.");
+    if (s.user.role !== "manager") return bad(returnCheckProblem("manager needed"), 403);
+    const result = (Array.isArray(a.result) ? (a.result as Payload[]) : []).slice(0, 200).map((r) => ({ product_id: str(r?.product_id, 80), qty_back: typeof r?.qty_back === "number" && Number.isInteger(r.qty_back) ? r.qty_back : -1, restock: r?.restock === true }));
+    const r = await db.rpc("fittings_return_check_decide", { p_id: id, p_user: s.user.id, p_result: result, p_note: str(a.note, 300) });
+    if (r.error) return bad(/does not exist|schema cache|PGRST20/.test(`${r.error.code} ${r.error.message}`) ? "Return checks aren't set up yet." : returnCheckProblem(r.error.message));
     return json({ ok: true, data: await load(db, s) });
   }
 
