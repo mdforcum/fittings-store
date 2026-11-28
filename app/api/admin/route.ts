@@ -16,7 +16,9 @@ import {
   type Shipment,
   type StockMove,
 } from "@/lib/admin-types";
-import { isAdmin, sameOrigin } from "@/lib/auth";
+import { currentStaff, sameOrigin } from "@/lib/auth";
+import { NOT_ALLOWED, auditDetail, canDo, isRead } from "@/lib/staff";
+import { logStaff, runStaff } from "@/lib/staff-server";
 import {
   SHIP_ZONES,
   TYPES,
@@ -919,9 +921,10 @@ async function run(action: string, a: Payload, db: SupabaseClient, origin: strin
 }
 
 export async function GET() {
-  if (!(await isAdmin())) return json({ ok: false, message: "Please sign in again." }, 401);
+  const me = await currentStaff();
+  if (!me) return json({ ok: false, message: "Please sign in again." }, 401);
   try {
-    return json({ ok: true, data: await loadData(adminDb()) });
+    return json({ ok: true, data: { ...(await loadData(adminDb())), me } });
   } catch (e) {
     console.error("admin load failed", e);
     return json({ ok: false, message: "The store data could not be loaded." }, 500);
@@ -929,7 +932,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  if (!sameOrigin(req) || !(await isAdmin())) return json({ ok: false, message: "Please sign in again." }, 401);
+  const me = sameOrigin(req) ? await currentStaff() : null;
+  if (!me) return json({ ok: false, message: "Please sign in again." }, 401);
   let body: Payload;
   try {
     body = (await req.json()) as Payload;
@@ -938,9 +942,14 @@ export async function POST(req: Request) {
   }
   const db = adminDb();
   const origin = req.headers.get("origin") ?? new URL(req.url).origin;
+  const action = str(body.action, 40);
+  // What a role may do is decided here, whatever the page shows.
+  if (!canDo(me.role, action)) return json({ ok: false, message: NOT_ALLOWED }, 403);
   try {
-    const result = await run(str(body.action, 40), body, db, origin);
-    return json({ ok: true, data: await loadData(db), result });
+    const result = action.startsWith("staff.") ? await runStaff(action, body, db, me) : await run(action, body, db, origin);
+    // Every change goes on the record with who made it. Look-ups don't.
+    if (!isRead(action)) await logStaff(db, me, action, auditDetail(body));
+    return json({ ok: true, data: { ...(await loadData(db)), me }, result });
   } catch (e) {
     if (e instanceof ActionError) return json({ ok: false, message: e.message }, 400);
     console.error("admin action failed", body.action, e);

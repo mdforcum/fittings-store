@@ -167,6 +167,8 @@ export type AdminConfig = {
 export type Mode = "test" | "live" | null;
 
 export type AdminData = {
+  /** Who is signed in and their role; missing on data loaded before named logins. */
+  me?: import("./staff").Me;
   products: Product[];
   costs: Record<string, Cost>;
   settings: Settings;

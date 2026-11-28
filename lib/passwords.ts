@@ -1,11 +1,12 @@
 // Dealer logins: password hashes and the signed session token. Node crypto
 // only; nothing here reads cookies or the database.
 import crypto from "node:crypto";
+import { MIN_PASSWORD } from "./password-rules.ts";
 
 const N = 16384;
 const KEYLEN = 32;
 
-export const MIN_PASSWORD = 10;
+export { MIN_PASSWORD };
 
 /** Plain words for a password that won't do; null when it is fine. */
 export function passwordProblem(pw: string): string | null {

@@ -1,4 +1,6 @@
 "use client";
+import StaffLogins from "./StaffLogins";
+import { OWNER } from "@/lib/staff";
 import { useState } from "react";
 import type { AdminData, Mode, ParcelPreset } from "@/lib/admin-types";
 import { SHIP_ZONES, dollars, toCents } from "@/lib/catalog";
@@ -355,6 +357,8 @@ export default function SettingsTab({ data, act, say, go }: Props) {
           Save settings
         </button>
       </p>
+
+      <StaffLogins me={data.me ?? OWNER} act={act} say={say} />
 
       <div className="card">
         <h2>Dealers and locations</h2>

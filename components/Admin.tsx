@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionReply, AdminData } from "@/lib/admin-types";
 import { HOME_TAB, NAV_GROUPS, TAB_NAMES, groupOf, groupTarget, tabFromHash, type Tab } from "@/lib/admin-nav";
+import { ROLE_NAME, canSee } from "@/lib/staff";
 import Alerts from "./admin/Alerts";
 import Counter from "./admin/Counter";
 import Home from "./admin/Home";
@@ -114,7 +115,11 @@ export default function Admin() {
   }
 
   const toShip = data ? data.orders.filter((o) => o.status === "paid").length : 0;
-  const group = groupOf(tab);
+  // Staff don't see the pages they can't use; the server refuses those actions either way.
+  const role = data?.me?.role ?? "owner";
+  const groups = NAV_GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => canSee(role, t)) })).filter((g) => g.tabs.length > 0);
+  const shown: Tab = canSee(role, tab) ? tab : HOME_TAB;
+  const group = groups.find((g) => g.tabs.includes(shown)) ?? groups[0] ?? groupOf(shown);
 
   return (
     <>
@@ -124,13 +129,18 @@ export default function Admin() {
             Back office
           </a>
           <div className="nav-util">
+            {data?.me && (
+              <span className="nav-who">
+                {data.me.role === "owner" ? "Owner password" : `${data.me.name} (${ROLE_NAME[data.me.role]})`}
+              </span>
+            )}
             <Link href="/">View shop</Link>
             <button type="button" className="tab" onClick={signOut}>
               Sign out
             </button>
           </div>
           <nav aria-label="Back office" className="nav-groups">
-            {NAV_GROUPS.map((g) => (
+            {groups.map((g) => (
               <button
                 key={g.id}
                 type="button"
@@ -153,7 +163,7 @@ export default function Admin() {
             <div className="wrap">
               <nav aria-label={`${group.name} pages`}>
                 {group.tabs.map((t) => (
-                  <button key={t} type="button" className="tab" aria-current={tab === t ? "page" : undefined} onClick={() => go(t)}>
+                  <button key={t} type="button" className="tab" aria-current={shown === t ? "page" : undefined} onClick={() => go(t)}>
                     {t === "orders" && toShip ? `Orders (${toShip})` : TAB_NAMES[t]}
                   </button>
                 ))}
@@ -163,26 +173,31 @@ export default function Admin() {
         )}
       </header>
       <main className="wrap">
-        {tab === "hoses" && <Hoses say={say} />}
-        {tab === "machines" && <Machines say={say} />}
-        {tab === "survey" && <Survey say={say} />}
-        {tab === "photos" && <SupplierPhotos say={say} />}
-        {tab === "spacemap" && <SpaceMapper say={say} />}
-        {!data && !loadError && !OWN_DATA.includes(tab) && <p className="empty">Loading the store…</p>}
-        {loadError && !OWN_DATA.includes(tab) && (
+        {data?.me && (
+          <p className="who-line hint">
+            Signed in {data.me.role === "owner" ? "with the owner password" : `as ${data.me.name} (${ROLE_NAME[data.me.role]})`}.
+          </p>
+        )}
+        {shown === "hoses" && <Hoses say={say} />}
+        {shown === "machines" && <Machines say={say} />}
+        {shown === "survey" && <Survey say={say} />}
+        {shown === "photos" && <SupplierPhotos say={say} />}
+        {shown === "spacemap" && <SpaceMapper say={say} />}
+        {!data && !loadError && !OWN_DATA.includes(shown) && <p className="empty">Loading the store…</p>}
+        {loadError && !OWN_DATA.includes(shown) && (
           <p className="empty err" role="alert">
             {loadError}
           </p>
         )}
-        {data && tab === "home" && <Home data={data} act={act} go={go} reload={reload} />}
-        {data && tab === "inventory" && <Inventory data={data} act={act} say={say} reload={reload} />}
-        {data && tab === "counter" && <Counter data={data} act={act} say={say} />}
-        {data && tab === "alerts" && <Alerts data={data} act={act} say={say} />}
-        {data && tab === "spots" && <Spots products={data.products} say={say} />}
-        {data && tab === "orders" && <Orders data={data} act={act} say={say} />}
-        {data && tab === "statements" && <Statements data={data} act={act} say={say} />}
-        {data && tab === "quotes" && <Quotes data={data} act={act} say={say} />}
-        {data && tab === "dealers" && (
+        {data && shown === "home" && <Home data={data} act={act} go={go} reload={reload} />}
+        {data && shown === "inventory" && <Inventory data={data} act={act} say={say} reload={reload} />}
+        {data && shown === "counter" && <Counter data={data} act={act} say={say} />}
+        {data && shown === "alerts" && <Alerts data={data} act={act} say={say} />}
+        {data && shown === "spots" && <Spots products={data.products} say={say} />}
+        {data && shown === "orders" && <Orders data={data} act={act} say={say} />}
+        {data && shown === "statements" && <Statements data={data} act={act} say={say} />}
+        {data && shown === "quotes" && <Quotes data={data} act={act} say={say} />}
+        {data && shown === "dealers" && (
           <>
             <div className="inv-head">
               <div>
@@ -194,7 +209,7 @@ export default function Admin() {
             <Locations data={data} act={act} say={say} />
           </>
         )}
-        {data && tab === "settings" && <SettingsTab data={data} act={act} say={say} go={() => go("dealers")} />}
+        {data && shown === "settings" && <SettingsTab data={data} act={act} say={say} go={() => go("dealers")} />}
       </main>
       <Toast toast={toast} clear={clearToast} />
     </>

@@ -5,6 +5,7 @@ import { useState } from "react";
 export default function Login() {
   const router = useRouter();
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -16,7 +17,7 @@ export default function Login() {
       const res = await fetch("/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(email.trim() ? { email: email.trim(), password } : { password }),
       });
       if (res.ok) {
         router.refresh();
@@ -35,6 +36,10 @@ export default function Login() {
       <p className="eyebrow">Back office</p>
       <h1>Sign in</h1>
       <form className="form" onSubmit={submit}>
+        <label htmlFor="em">
+          Your email <span className="hint">(leave blank to use the owner password)</span>
+          <input id="em" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </label>
         <label htmlFor="pw">
           Password
           <input

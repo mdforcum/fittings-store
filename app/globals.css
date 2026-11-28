@@ -801,6 +801,20 @@ label.btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .po-override input { width: 100%; min-width: 0; box-sizing: border-box; }
 .dh-waiting li { align-items: center; }
 .dh-rules { display: grid; gap: 8px; justify-items: start; }
+main.center .form input, main.center .form .btn { min-height: 48px; }
+.nav-who { font-size: .88rem; color: inherit; opacity: .85; align-self: center; margin-right: 6px; white-space: nowrap; }
+/* On a phone the header has no room for the name, so it sits at the top of the page instead. */
+.who-line { display: none; margin: 10px 0 0; }
+@media (max-width: 760px) {
+  .nav-who { display: none; }
+  .who-line { display: block; }
+}
+.staff-logins { display: grid; gap: 12px; }
+.staff-logins h2, .staff-logins h3, .staff-logins p { margin: 0; }
+.staff-add { display: grid; gap: 10px; justify-items: start; }
+.staff-add .two { width: 100%; }
+.staff-record { display: grid; gap: 8px; justify-items: start; }
+.staff-record ul { width: 100%; }
 /* A dealer checks a return before the refund. */
 .dr-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
 .dr-check { display: grid; gap: 10px; }
