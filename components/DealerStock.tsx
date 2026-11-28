@@ -8,6 +8,7 @@ import type { PortalData, PortalStock } from "@/app/api/dealer/route";
 import { money } from "@/lib/catalog";
 import { EMPTY_INDEX, smartSearch, type LookupBin, type LookupIndex, type PhotoRead } from "@/lib/lookup";
 import { IMPORT_LIMIT, dealerCountLines, importPlan, parseCsv } from "@/lib/operations";
+import DealerCount from "./DealerCount";
 import PartFinder from "./PartFinder";
 
 type Reply = { ok: boolean; message?: string; result?: Record<string, unknown> };
@@ -15,7 +16,24 @@ type Call = (body: Record<string, unknown>) => Promise<Reply>;
 
 const SHOW = 60;
 
-export default function DealerStock({ locations, supportEmail, call, onHeld }: { locations: PortalData["locations"]; supportEmail: string; call: Call; /** A count went to a manager: the page's own data is now out of date. */ onHeld?: () => void }) {
+export default function DealerStock({
+  locations,
+  supportEmail,
+  manager,
+  myName,
+  call,
+  onHeld,
+}: {
+  locations: PortalData["locations"];
+  supportEmail: string;
+  manager: boolean;
+  myName: string;
+  call: Call;
+  /** A count went to a manager: the page's own data is now out of date. */
+  onHeld?: () => void;
+}) {
+  // Counting bin by bin takes over the tab until the person goes back.
+  const [counting, setCounting] = useState(false);
   const [stock, setStock] = useState<PortalStock | null>(null);
   const [loc, setLoc] = useState(locations[0]?.id ?? "");
   const [q, setQ] = useState("");
@@ -136,14 +154,35 @@ export default function DealerStock({ locations, supportEmail, call, onHeld }: {
 
   if (!stock) return <p className={note?.bad ? "err" : "hint"}>{note?.text ?? "Loading your stock…"}</p>;
   if (!locations.length) return <p className="empty">No location is set up for you yet. Email Backroad Iron to add one.</p>;
+  if (counting)
+    return (
+      <DealerCount
+        locations={locations}
+        manager={manager}
+        myName={myName}
+        parts={stock.products.map((p) => ({ id: p.id, name: p.name, part_number: p.part_number }))}
+        index={index}
+        call={call}
+        onBack={() => setCounting(false)}
+        onSaved={(next, held) => {
+          if (next) setStock(next as PortalStock);
+          if (held) onHeld?.();
+        }}
+      />
+    );
 
   return (
     <section className="ds">
       <div className="home-row">
         <h2>Your stock</h2>
-        <a className="btn ghost" href="/dealer/labels" target="_blank" rel="noopener">
-          Print bin labels
-        </a>
+        <span className="inline">
+          <button type="button" className="btn ghost" onClick={() => setCounting(true)}>
+            Count bin by bin
+          </button>
+          <a className="btn ghost" href="/dealer/labels" target="_blank" rel="noopener">
+            Print bin labels
+          </a>
+        </span>
       </div>
       <p className="hint">
         Keep these counts right and the web store sells only what you have. Prices and new parts are set by Backroad Iron

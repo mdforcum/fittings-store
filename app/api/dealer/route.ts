@@ -2,6 +2,7 @@
 // orders with parts on its shelves, its pick lists and its statements.
 import { sameOrigin } from "@/lib/auth";
 import { currentDealer, dealerClearPin, dealerPinSwitch, dealerSetPin, dealerSignIn, dealerSignOut, type DealerSession } from "@/lib/dealer-session";
+import { COUNT_DAY_CHOICES, countBins, countDaysKey, isLoose, looseId, readCountDays, withLastCounts, type CountBin, type CountOutcome } from "@/lib/counting";
 import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "@/lib/pins";
 import type { ShipFrom } from "@/lib/admin-types";
 import { saveLabelStyles } from "@/lib/bin-labels-server";
@@ -10,11 +11,11 @@ import { DEALER_REFRESH_KEY, IMPORT_LIMIT, locationShipFrom, readDealerRefresh, 
 import { buildIndex, readPartPhoto } from "@/lib/lookup-server";
 import { onhandMap } from "@/lib/places";
 import { pullOrder, pullProgress, type PullLine } from "@/lib/pulling";
-import { findIt, type Spot } from "@/lib/shelf";
+import { findIt, spotCode, spotPath, type Spot } from "@/lib/shelf";
 import { OVERRIDE_MIN, checkProblem, readRules, splitCounts, type DealerRules, type Role, type ShipCheck } from "@/lib/roles";
 import { normalizeLocation } from "@/lib/places";
 import { monthOf, monthRange, readSettlement } from "@/lib/settlements";
-import { adminDb, env, getConfig, json } from "@/lib/server";
+import { adminDb, env, getConfig, json, setConfig } from "@/lib/server";
 import { buyLabel, freshLabelUrl, getRates, type ShipTo } from "@/lib/shippo";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -546,6 +547,39 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     return json({ ok: true, result: { stock: await loadStock(db, s) } });
   }
 
+  // Counting bin by bin: the walk, when each bin was last counted, and how often to count --
+  if (action === "count.load") {
+    const mine = (await myLocations(db, s)).filter((l) => l.active).map((l) => l.id);
+    if (!mine.length) return json({ ok: true, result: { bins: [], days: readCountDays(null), tracked: false } });
+    const [sp, pr, oh, ev, days] = await Promise.all([
+      db.from("fittings_shelf_spots").select("*").limit(20000),
+      db.from("fittings_products").select("id, name, part_number, spot_id").limit(20000),
+      db.from("fittings_onhand").select("product_id, location_id").in("location_id", mine).limit(50000),
+      db.from("fittings_dealer_events").select("created_at, user_name, detail").eq("dealer_id", s.dealer.id).eq("action", "bin_counted").order("id", { ascending: false }).limit(5000),
+      getConfig<unknown>(db, countDaysKey(s.dealer.id)).catch(() => null),
+    ]);
+    if (sp.error || pr.error) return bad("The shelf map could not be loaded. Try again.");
+    const bins = countBins(
+      (sp.data ?? []) as Array<Spot & { location_id?: string | null }>,
+      (pr.data ?? []) as Array<{ id: string; name: string; part_number: string | null; spot_id: string | null }>,
+      (oh.error ? [] : (oh.data ?? [])) as Array<{ product_id: string; location_id: string }>,
+      mine,
+    );
+    const seen = ev.error ? bins : withLastCounts(bins, (ev.data ?? []) as Array<{ created_at: string; user_name: string; detail: Record<string, unknown> | null }>);
+    return json({ ok: true, result: { bins: seen satisfies CountBin[], days: readCountDays(days), tracked: !ev.error } });
+  }
+  if (action === "count.days.save") {
+    if (s.user.role !== "manager") return bad("Only a manager can change how often bins are counted.", 403);
+    const days = typeof a.days === "number" && COUNT_DAY_CHOICES.includes(a.days) ? a.days : 0;
+    if (!days) return bad("Pick how often from the list.");
+    try {
+      await setConfig(db, countDaysKey(s.dealer.id), { days });
+    } catch {
+      return bad("That didn't save. Try again.");
+    }
+    return json({ ok: true, result: { days } });
+  }
+
   if (action === "stock.count" || action === "stock.sold") {
     if (!isId(a.location_id)) return bad("Pick the location.");
     if (!(await myLocations(db, s)).some((l) => l.id === a.location_id)) return bad("That isn't one of your locations.", 403);
@@ -553,7 +587,16 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
 
     if (action === "stock.count") {
       const raw = Array.isArray(a.lines) ? (a.lines as Payload[]) : [];
-      if (!raw.length) return bad("There's nothing to save.");
+      // A guided count names its bin: the bin goes on the record as counted, even when it was empty.
+      const binId = typeof a.bin_id === "string" ? a.bin_id.slice(0, 80) : "";
+      let binCode = "";
+      if (binId && binId !== looseId(a.location_id)) {
+        const sp = isId(binId) ? await db.from("fittings_shelf_spots").select("*").limit(20000) : null;
+        const path = sp && !sp.error ? spotPath((sp.data ?? []) as Spot[], binId) : [];
+        if (!path.length || (path[0] as Spot & { location_id?: string | null }).location_id !== a.location_id || isLoose(binId)) return bad("That bin isn't on this location's shelf map.", 403);
+        binCode = spotCode(path);
+      }
+      if (!raw.length && !binId) return bad("There's nothing to save.");
       if (raw.length > IMPORT_LIMIT) return bad(`Save up to ${IMPORT_LIMIT} counts at a time.`);
       const lines = raw.map((l) => ({ product_id: str(l?.product_id, 80), qty: typeof l?.qty === "number" && Number.isInteger(l.qty) ? l.qty : -1 }));
       if (lines.some((l) => !l.product_id || l.qty < 0 || l.qty > 100000)) return bad("Every count must be a whole number, 0 or more.");
@@ -600,7 +643,13 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
       if (moved.length > 20) await logEvent(db, s, "counts", { location_id: a.location_id, detail: { lines: moved.length } });
       else for (const l of moved) await logEvent(db, s, "count", { location_id: a.location_id, detail: { product_id: l.product_id, name: named.get(l.product_id), from: have.get(l.product_id) ?? 0, to: l.qty } });
       for (const h of split.hold.slice(0, 50)) await logEvent(db, s, "count_held", { location_id: a.location_id, detail: { product_id: h.product_id, name: named.get(h.product_id), from: h.from, to: h.to } });
-      return json({ ok: true, result: { changed, waiting: split.hold.length, hold_over: rules.count_hold_over, stock: await loadStock(db, s) } });
+      // What each count did, for the guided count's result screen.
+      const outcomes: CountOutcome[] = [
+        ...split.apply.map((l) => ({ product_id: l.product_id, name: named.get(l.product_id) ?? l.product_id, from: have.get(l.product_id) ?? 0, to: l.qty, held: false })),
+        ...split.hold.map((h) => ({ product_id: h.product_id, name: named.get(h.product_id) ?? h.product_id, from: h.from, to: h.to, held: true })),
+      ];
+      if (binId) await logEvent(db, s, "bin_counted", { location_id: a.location_id, detail: { bin_id: binId, bin: binCode, parts: lines.length, changed: moved.length, held: split.hold.length } });
+      return json({ ok: true, result: { changed, waiting: split.hold.length, hold_over: rules.count_hold_over, outcomes, stock: await loadStock(db, s) } });
     }
 
     const pid = str(a.product_id, 80);

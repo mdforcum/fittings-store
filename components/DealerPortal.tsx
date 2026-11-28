@@ -748,7 +748,7 @@ export default function DealerPortal() {
       ) : view === "layout" ? (
         <SpaceMapper scope="dealer" say={say} />
       ) : view === "stock" ? (
-        <DealerStock locations={data.locations} supportEmail={data.support_email} call={call} onHeld={() => void load()} />
+        <DealerStock locations={data.locations} supportEmail={data.support_email} manager={data.me.role === "manager"} myName={data.me.name} call={call} onHeld={() => void load()} />
       ) : view === "statement" ? (
         data.me.role === "manager" ? <Statement /> : <p className="empty">The statement is for managers. Ask your manager.</p>
       ) : list.length === 0 ? (

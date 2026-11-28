@@ -801,6 +801,23 @@ label.btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .po-override input { width: 100%; min-width: 0; box-sizing: border-box; }
 .dh-waiting li { align-items: center; }
 .dh-rules { display: grid; gap: 8px; justify-items: start; }
+/* Counting bin by bin. */
+.dc p { margin: 0; }
+.dc-scan { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.dc-scan label { display: grid; gap: 4px; font-weight: 600; flex: 1 1 14rem; max-width: 420px; }
+.dc-scan input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 48px; }
+.dc-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid var(--rule); border-left: 6px solid var(--zinc); background: var(--surface); }
+.dc-next p { font-size: 1.1rem; }
+.dc-parts { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.dc-parts li { border: 1px solid var(--rule); background: var(--surface); padding: 10px 12px; }
+.dc-parts label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; font-weight: 600; }
+.dc-parts label > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.dc-parts input { width: 7rem; min-height: 52px; font-size: 1.3rem; text-align: center; }
+.dc-done ul { margin: 6px 0 0; padding-left: 20px; }
+.dc-all summary { min-height: 48px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+.dc-all .btn { min-height: 48px; }
+.dc-ok { color: var(--ok); font-size: .88rem; }
+.dc .btn { min-height: 48px; }
 /* "Who's using this?" on a shared scanner. */
 .sw-back { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(15, 23, 30, .55); overflow: auto; }
 .sw-back.sw-locked { background: var(--bg); }
