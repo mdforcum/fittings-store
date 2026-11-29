@@ -211,6 +211,8 @@ try {
       await M.goto("about:blank");
       await M.goto(`${SITE}/dealer#equipment`, { waitUntil: "networkidle2", timeout: 60000 });
       await waitText(M, "On the lot");
+      // Give the photo a moment to arrive, then make sure it is a picture the browser can draw.
+      await M.waitForFunction(() => document.querySelector(".eq-card img")?.complete === true, { timeout: 20000 }).catch(() => {});
       const photoOk = await M.evaluate(() => {
         const i = document.querySelector(".eq-card img");
         return i ? i.complete && i.naturalWidth > 0 : null;
