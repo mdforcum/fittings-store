@@ -154,6 +154,12 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
     }
     case "pos_drawer_check":
       return `${who} checked ${d.opened_by ? `${String(d.opened_by)}'s` : "a"} closed cash drawer${d.note ? `: ${String(d.note)}` : ""}`;
+    case "pos_contact":
+      return `${who} ${d.new ? "added" : "changed"} ${String(d.what ?? "a contact")} on ${String(d.customer ?? "a customer")}'s account${d.can_charge ? " (may charge to the account)" : ""}`;
+    case "pos_machine":
+      return `${who} ${d.new ? "added" : "changed"} ${String(d.customer ?? "a customer")}'s machine: ${String(d.what ?? "")}`;
+    case "pos_customer_note":
+      return `${who} added a note on ${String(d.customer ?? "a customer")}`;
     case "pos_payment":
       return `${who} took $${(Number(d.amount_cents ?? 0) / 100).toFixed(2)} on account from ${String(d.customer || "a customer")}`;
     case "pos_void":

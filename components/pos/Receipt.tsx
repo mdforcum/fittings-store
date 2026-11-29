@@ -35,6 +35,7 @@ export default function Receipt({ sale, pos, dealerName, me, change, call, onDat
             {owed > 0 ? "Invoice" : "Receipt"} {number} · {dayText(sale.sold_on)}
           </span>
           {sale.customer_name && <span>Sold to: {sale.customer_name}</span>}
+          {sale.note && <span>Picked up by or PO: {sale.note}</span>}
           {sale.rung_by_name && <span>Rung up by: {sale.rung_by_name}</span>}
         </header>
         {sale.voided && (

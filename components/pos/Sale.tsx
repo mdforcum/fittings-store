@@ -24,6 +24,8 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
   const [given, setGiven] = useState("");
   // The seller's own shelf count, for a part being sold past its count.
   const [counted, setCounted] = useState<Record<string, string>>({});
+  // Who picked it up, or the customer's purchase order number: printed on the receipt.
+  const [memo, setMemo] = useState("");
   const [adding, setAdding] = useState<{ name: string; phone: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -116,6 +118,7 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
       exempt_note: taxed ? "" : why.trim(),
       payments: payments.filter((p) => p.amount_cents > 0),
       oversold: !pos.oversell_ready ? [] : counts.filter((c) => lines.some((l) => l.product_id === c.product_id && l.qty > have(c.product_id))),
+      note: memo.trim(),
       expect_total_cents: sum.total_cents,
     });
     setBusy(false);
@@ -362,6 +365,9 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
           </div>
         )}
       </div>
+
+      <label htmlFor="pos-memo">Who picked it up, or their PO number (optional)</label>
+      <input id="pos-memo" className="field" value={memo} maxLength={200} onChange={(e) => setMemo(e.target.value)} />
 
       <div className="pos-tax">
         <label className="pos-check">

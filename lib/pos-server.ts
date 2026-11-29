@@ -7,10 +7,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DealerSession } from "./dealer-session";
 import {
-  EXEMPT_REASONS, NO_RATE, OVERSELL_NOT_SET_UP, PAY_KINDS, POS_NOT_SET_UP, aging, readOversell, type Oversell, type ShelfCount, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
+  CONSENT_FIELDS, EXEMPT_REASONS, NO_RATE, OVERSELL_NOT_SET_UP, RECORD_FIELDS, PAY_KINDS, POS_NOT_SET_UP, aging, readOversell, type Oversell, type ShelfCount, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
   saleError, saleNumber, settingsProblem, totals, addDays, type Customer, type ExemptReason, type PayKind, type Payment, type PosSettings, type Sale, type TaxRate,
 } from "./pos";
 import { DRAWERS_NOT_SET_UP, MOVE_KINDS, NEEDS_DRAWER, drawerError, readDrawer, type Drawer, type MoveKind } from "./pos-drawers";
+import { RECORDS_NOT_SET_UP, contactRow, machineRow, noteProblem, readContact, readMachine, readNote, type CustomerRecord } from "./pos-records";
 import { getConfig, json, setConfig } from "./server";
 
 type Payload = Record<string, unknown>;
@@ -266,6 +267,71 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     return json({ ok: true, result: { ...(await fresh()), stock: await h.stock() } });
   }
 
+  // ---- A customer's fuller record: people, machines, notes, and what they have bought ----
+  if (action === "pos.customer.get" || action === "pos.contact.save" || action === "pos.machine.save" || action === "pos.note.add") {
+    if (!isId(a.customer_id)) return bad("That customer isn't on your list any more.");
+    const cid = a.customer_id;
+    const own = await db.from("fittings_pos_customers").select("id, name").eq("id", cid).eq("dealer_id", s.dealer.id).maybeSingle();
+    if (own.error || !own.data) return bad("That customer isn't on your list any more.", 404);
+    const name = (own.data as { name: string }).name;
+    const record = async (): Promise<CustomerRecord> => {
+      const [co, ma, no, sa] = await Promise.all([
+        db.from("fittings_pos_contacts").select("*").eq("customer_id", cid).eq("dealer_id", s.dealer.id).order("name").limit(200),
+        db.from("fittings_pos_customer_machines").select("*").eq("customer_id", cid).eq("dealer_id", s.dealer.id).order("created_at").limit(500),
+        db.from("fittings_pos_customer_notes").select("*").eq("customer_id", cid).eq("dealer_id", s.dealer.id).order("id", { ascending: false }).limit(50),
+        db.from("fittings_pos_sales").select("id, location_id, sold_on, total_cents, voided_at").eq("customer_id", cid).eq("dealer_id", s.dealer.id).order("id", { ascending: false }).limit(CAP),
+      ]);
+      const sold = ((sa.data ?? []) as Array<{ id: number; location_id: string; sold_on: string; total_cents: number; voided_at: string | null }>);
+      const live = sold.filter((x) => !x.voided_at);
+      const recent = sold.slice(0, 20);
+      const paid = new Map<number, number>();
+      if (recent.length) {
+        const pr = await db.from("fittings_pos_payments").select("sale_id, amount_cents").eq("dealer_id", s.dealer.id).in("sale_id", recent.map((x) => x.id)).limit(5000);
+        for (const p of (pr.data ?? []) as Array<{ sale_id: number; amount_cents: number }>) paid.set(Number(p.sale_id), (paid.get(Number(p.sale_id)) ?? 0) + p.amount_cents);
+      }
+      return {
+        ready: !co.error && !ma.error && !no.error,
+        contacts: ((co.data ?? []) as Payload[]).map(readContact),
+        machines: ((ma.data ?? []) as Payload[]).map(readMachine),
+        notes: ((no.data ?? []) as Payload[]).map(readNote),
+        history: {
+          sales: live.length,
+          total_cents: live.reduce((n, x) => n + x.total_cents, 0),
+          first: live.length ? live[live.length - 1].sold_on : null,
+          last: live.length ? live[0].sold_on : null,
+          recent: recent.map((x) => ({ id: Number(x.id), location_id: x.location_id, sold_on: x.sold_on, total_cents: x.total_cents, voided: !!x.voided_at, owed_cents: x.voided_at ? 0 : Math.max(0, x.total_cents - (paid.get(Number(x.id)) ?? 0)) })),
+        },
+      };
+    };
+    if (action === "pos.customer.get") return json({ ok: true, result: { record: await record() } });
+
+    const table = action === "pos.contact.save" ? "fittings_pos_contacts" : action === "pos.machine.save" ? "fittings_pos_customer_machines" : "fittings_pos_customer_notes";
+    const there = await db.from(table).select("id").limit(1);
+    if (there.error) return bad(RECORDS_NOT_SET_UP, 503);
+    if (action === "pos.note.add") {
+      const problem = noteProblem(a.body);
+      if (problem) return bad(problem);
+      const w = await db.from(table).insert({ dealer_id: s.dealer.id, customer_id: cid, body: str(a.body, 1000), by_name: who });
+      if (w.error) return bad("That didn't save. Try again.");
+      await h.log("pos_customer_note", { detail: { customer: name } });
+      return json({ ok: true, result: { record: await record() } });
+    }
+    const made = action === "pos.contact.save" ? contactRow((a.contact ?? {}) as Payload, manager) : machineRow((a.machine ?? {}) as Payload, today);
+    if (!made.ok) return bad(made.message, /Only a manager/.test(made.message) ? 403 : 400);
+    const label = action === "pos.contact.save" ? String(made.row.name) : [made.row.year, made.row.make, made.row.model].filter(Boolean).join(" ");
+    if (a.id) {
+      if (!isId(a.id)) return bad("That isn't on this customer any more.");
+      const w = await db.from(table).update({ ...made.row, updated_at: new Date().toISOString() }).eq("id", a.id).eq("customer_id", cid).eq("dealer_id", s.dealer.id).select("id");
+      if (w.error) return bad("That didn't save. Try again.");
+      if (!w.data?.length) return bad("That isn't on this customer any more.", 404);
+    } else {
+      const w = await db.from(table).insert({ ...made.row, dealer_id: s.dealer.id, customer_id: cid });
+      if (w.error) return bad("That didn't save. Try again.");
+    }
+    await h.log(action === "pos.contact.save" ? "pos_contact" : "pos_machine", { detail: { customer: name, what: label, new: !a.id, can_charge: made.row.can_charge === true ? true : undefined } });
+    return json({ ok: true, result: { record: await record() } });
+  }
+
   if (action.startsWith("pos.drawer.")) {
     const there = await db.from("fittings_pos_drawers").select("id").limit(1);
     if (there.error) return bad(DRAWERS_NOT_SET_UP, 503);
@@ -339,15 +405,26 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
   if (action === "pos.customer.save") {
     const made = customerRow((a.customer ?? {}) as Payload, manager);
     if (!made.ok) return bad(made.message, /Only a manager/.test(made.message) ? 403 : 400);
+    // What the customer agreed to is kept with the day and who recorded it, whenever it changes.
+    if (CONSENT_FIELDS.some((f) => f in made.row)) {
+      const before = a.id && isId(a.id) ? ((await db.from("fittings_pos_customers").select("*").eq("id", a.id).eq("dealer_id", s.dealer.id).maybeSingle()).data as Payload | null) : null;
+      if (CONSENT_FIELDS.some((f) => (before?.[f] === true) !== (made.row[f] === true))) Object.assign(made.row, { consent_on: today, consent_by: who });
+    }
+    // Before supabase/add-pos-customer-records.sql has run, the address and consent columns aren't there: save the rest.
+    const lean = Object.fromEntries(Object.entries(made.row).filter(([k]) => !(RECORD_FIELDS as readonly string[]).includes(k)));
+    const noColumn = (e: { code?: string; message?: string } | null) => !!e && (e.code === "PGRST204" || e.code === "42703" || /column .* does not exist|Could not find the .* column/i.test(e.message ?? ""));
     if (a.id) {
       if (!isId(a.id)) return bad("That customer isn't on your list any more.");
-      const w = await db.from("fittings_pos_customers").update({ ...made.row, updated_at: new Date().toISOString() }).eq("id", a.id).eq("dealer_id", s.dealer.id).select("id");
+      const save = (row: Payload) => db.from("fittings_pos_customers").update({ ...row, updated_at: new Date().toISOString() }).eq("id", a.id as string).eq("dealer_id", s.dealer.id).select("id");
+      let w = await save(made.row);
+      if (noColumn(w.error)) w = await save(lean);
       if (w.error) return bad("That didn't save. Try again.");
       if (!w.data?.length) return bad("That customer isn't on your list any more.", 404);
       await h.log("pos_customer", { detail: { customer: made.row.name, new: false, account: manager ? made.row.on_account === true : undefined, no_tax: manager ? made.row.tax_exempt === true : undefined } });
       return json({ ok: true, result: { customer_id: a.id, ...(await fresh()) } });
     }
-    const w = await db.from("fittings_pos_customers").insert({ ...made.row, dealer_id: s.dealer.id }).select("id").maybeSingle();
+    let w = await db.from("fittings_pos_customers").insert({ ...made.row, dealer_id: s.dealer.id }).select("id").maybeSingle();
+    if (noColumn(w.error)) w = await db.from("fittings_pos_customers").insert({ ...lean, dealer_id: s.dealer.id }).select("id").maybeSingle();
     if (w.error || !w.data) return bad("That didn't save. Try again.");
     await h.log("pos_customer", { detail: { customer: made.row.name, new: true, account: manager ? made.row.on_account === true : undefined, no_tax: manager ? made.row.tax_exempt === true : undefined } });
     return json({ ok: true, result: { customer_id: (w.data as { id: string }).id, ...(await fresh()) } });

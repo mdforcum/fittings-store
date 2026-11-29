@@ -2,7 +2,7 @@
 // A customer's statement: every invoice still owed, how late it is, and the
 // total due. Built from what the counter already has loaded. One page per
 // customer when printed.
-import { EXEMPT_WORDS, agingLabels, aging, daysBetween, money, owedOn, paidOn, saleNumber, termsText, type Customer } from "@/lib/pos";
+import { EXEMPT_WORDS, addressLine, agingLabels, aging, daysBetween, money, owedOn, paidOn, saleNumber, termsText, type Customer } from "@/lib/pos";
 import { dayText, type PosData } from "./types";
 
 export default function Statement({ customers, pos, dealerName, onBack }: { customers: Customer[]; pos: PosData; dealerName: string; onBack: () => void }) {
@@ -31,7 +31,7 @@ export default function Statement({ customers, pos, dealerName, onBack }: { cust
                   For: {c.name}
                   {c.company ? `, ${c.company}` : ""}
                 </span>
-                {c.address && <span>{c.address}</span>}
+                {addressLine(c) && <span>{addressLine(c)}</span>}
               </header>
               {open.length === 0 ? (
                 <p>Nothing is owed. Thank you.</p>

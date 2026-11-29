@@ -3,18 +3,21 @@
 // Anyone at the counter can add a customer and take a payment. Account terms,
 // the limit and the tax setup are a manager's to set.
 import { useState } from "react";
-import { EXEMPT_REASONS, EXEMPT_WORDS, PAY_WORDS, TERMS_CHOICES, money, owedOn, parseMoney, saleNumber, termsText, type Customer, type ExemptReason, type PayKind } from "@/lib/pos";
+import { EXEMPT_REASONS, EXEMPT_WORDS, PAY_WORDS, TERMS_CHOICES, addressLine, money, owedOn, parseMoney, saleNumber, termsText, type Customer, type ExemptReason, type PayKind } from "@/lib/pos";
+import CustomerRecords from "./CustomerRecords";
 import Statement from "./Statement";
 import { dayText, type Call, type Me, type PosData } from "./types";
 
 type Draft = {
   id: string | null; name: string; company: string; phone: string; email: string; address: string; note: string;
   on_account: boolean; terms: string; limit: string; tax_exempt: boolean; exempt_reason: ExemptReason | ""; exempt_note: string; exempt_on_file: string; active: boolean;
+  street: string; city: string; state: string; zip: string; ok_mail: boolean; ok_email: boolean; ok_text: boolean; ok_partners: boolean; consent_how: string;
 };
 const draftOf = (c: Customer | null): Draft => ({
   id: c?.id ?? null, name: c?.name ?? "", company: c?.company ?? "", phone: c?.phone ?? "", email: c?.email ?? "", address: c?.address ?? "", note: c?.note ?? "",
   on_account: c?.on_account ?? false, terms: c?.terms_days === null || c?.terms_days === undefined ? "" : String(c.terms_days), limit: c?.credit_limit_cents === null || c?.credit_limit_cents === undefined ? "" : (c.credit_limit_cents / 100).toFixed(2),
   tax_exempt: c?.tax_exempt ?? false, exempt_reason: c?.exempt_reason ?? "", exempt_note: c?.exempt_note ?? "", exempt_on_file: c?.exempt_on_file ?? "", active: c?.active ?? true,
+  street: c?.street ?? "", city: c?.city ?? "", state: c?.state ?? "", zip: c?.zip ?? "", ok_mail: c?.ok_mail ?? false, ok_email: c?.ok_email ?? false, ok_text: c?.ok_text ?? false, ok_partners: c?.ok_partners ?? false, consent_how: c?.consent_how ?? "",
 });
 
 export default function Customers({ pos, me, dealerName, call, onData, onOpenSale }: { pos: PosData; me: Me; dealerName: string; call: Call; onData: (r: Record<string, unknown>) => void; onOpenSale: (id: number) => void }) {
@@ -47,7 +50,7 @@ export default function Customers({ pos, me, dealerName, call, onData, onOpenSal
 
   function save() {
     if (!draft) return;
-    const base = { name: draft.name, company: draft.company, phone: draft.phone, email: draft.email, address: draft.address, note: draft.note };
+    const base = { name: draft.name, company: draft.company, phone: draft.phone, email: draft.email, address: draft.address, note: draft.note, street: draft.street, city: draft.city, state: draft.state, zip: draft.zip, ok_mail: draft.ok_mail, ok_email: draft.ok_email, ok_text: draft.ok_text, ok_partners: draft.ok_partners, consent_how: draft.consent_how };
     const limit = draft.limit.trim() === "" ? null : parseMoney(draft.limit);
     if (me.manager && limit === null && draft.limit.trim() !== "") return setNote({ text: "The limit must be a dollar amount, or blank for no limit.", bad: true });
     const customer = me.manager
@@ -84,10 +87,49 @@ export default function Customers({ pos, me, dealerName, call, onData, onOpenSal
           Email (optional)
           <input className="field" inputMode="email" value={draft.email} maxLength={160} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
         </label>
-        <label>
-          Mailing address for invoices (optional)
-          <input className="field" value={draft.address} maxLength={240} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
-        </label>
+        <fieldset className="pos-pay">
+          <legend>Mailing address (optional)</legend>
+          <label>
+            Street or PO box
+            <input className="field" value={draft.street} maxLength={160} autoComplete="off" onChange={(e) => setDraft({ ...draft, street: e.target.value })} />
+          </label>
+          <label>
+            City
+            <input className="field" value={draft.city} maxLength={80} autoComplete="off" onChange={(e) => setDraft({ ...draft, city: e.target.value })} />
+          </label>
+          <label>
+            State (two letters)
+            <input className="field" value={draft.state} maxLength={2} autoCapitalize="characters" autoComplete="off" onChange={(e) => setDraft({ ...draft, state: e.target.value })} />
+          </label>
+          <label>
+            ZIP
+            <input className="field" inputMode="numeric" value={draft.zip} maxLength={10} autoComplete="off" onChange={(e) => setDraft({ ...draft, zip: e.target.value })} />
+          </label>
+        </fieldset>
+        <fieldset className="pos-pay">
+          <legend>Offers and news: how they agreed to be contacted</legend>
+          <p className="hint">Ask the customer. Tick only what they said yes to, and leave the rest blank. Their answer is saved with today&apos;s date and your name.</p>
+          <label className="pos-check">
+            <input type="checkbox" checked={draft.ok_mail} onChange={(e) => setDraft({ ...draft, ok_mail: e.target.checked })} />
+            <span>By mail</span>
+          </label>
+          <label className="pos-check">
+            <input type="checkbox" checked={draft.ok_email} onChange={(e) => setDraft({ ...draft, ok_email: e.target.checked })} />
+            <span>By email</span>
+          </label>
+          <label className="pos-check">
+            <input type="checkbox" checked={draft.ok_text} onChange={(e) => setDraft({ ...draft, ok_text: e.target.checked })} />
+            <span>By text</span>
+          </label>
+          <label className="pos-check">
+            <input type="checkbox" checked={draft.ok_partners} onChange={(e) => setDraft({ ...draft, ok_partners: e.target.checked })} />
+            <span>They also agreed to hear from Backroad Iron and its partners</span>
+          </label>
+          <label>
+            How they agreed (optional), like said yes at the counter
+            <input className="field" value={draft.consent_how} maxLength={200} onChange={(e) => setDraft({ ...draft, consent_how: e.target.value })} />
+          </label>
+        </fieldset>
         {me.manager ? (
           <>
             <fieldset className="pos-pay">
@@ -183,7 +225,12 @@ export default function Customers({ pos, me, dealerName, call, onData, onOpenSal
           </button>
         </div>
         <p className="hint">
-          {[open.company, open.phone, open.email, open.address].filter(Boolean).join(" · ") || "No contact details yet."}
+          {[open.company, open.phone, open.email, addressLine(open)].filter(Boolean).join(" · ") || "No contact details yet."}
+        </p>
+        <p className="hint">
+          {open.ok_mail || open.ok_email || open.ok_text
+            ? `Agreed to offers and news by ${[open.ok_mail ? "mail" : "", open.ok_email ? "email" : "", open.ok_text ? "text" : ""].filter(Boolean).join(", ")}${open.ok_partners ? ", from Backroad Iron and its partners too" : ", from this dealer only"}${open.consent_on ? `. Recorded ${dayText(open.consent_on)}${open.consent_by ? ` by ${open.consent_by}` : ""}` : ""}.`
+            : "Has not agreed to be contacted about offers and news."}
         </p>
         <p>
           {open.on_account ? `Pay-later account: ${termsText(open.terms_days ?? pos.settings.terms_days)}${open.credit_limit_cents === null ? ", no limit" : `, up to ${money(open.credit_limit_cents)}`}.` : "No pay-later account."}{" "}
@@ -268,6 +315,7 @@ export default function Customers({ pos, me, dealerName, call, onData, onOpenSal
             Change this customer
           </button>
         </div>
+        <CustomerRecords key={open.id} customerId={open.id} pos={pos} me={me} call={call} onOpenSale={onOpenSale} />
       </div>
     );
 

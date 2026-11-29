@@ -260,7 +260,30 @@ export type Customer = {
   active: boolean;
   /** What they owe now, across every open invoice. */
   owed_cents: number;
+  street: string;
+  city: string;
+  state: string;
+  zip: string;
+  /** How the customer agreed to hear about offers. Nothing is assumed. */
+  ok_mail: boolean;
+  ok_email: boolean;
+  ok_text: boolean;
+  /** They agreed to hear from Backroad Iron and its partners, not only this dealer. */
+  ok_partners: boolean;
+  consent_on: string | null;
+  consent_by: string;
+  consent_how: string;
 };
+
+/** Saved once supabase/add-pos-customer-records.sql has run; left out before then. */
+export const RECORD_FIELDS = ["street", "city", "state", "zip", "ok_mail", "ok_email", "ok_text", "ok_partners", "consent_on", "consent_by", "consent_how"] as const;
+export const CONSENT_FIELDS = ["ok_mail", "ok_email", "ok_text", "ok_partners"] as const;
+
+/** A customer's mailing address on one line: the street, city, state and ZIP, or the older single-line address. */
+export function addressLine(c: Pick<Customer, "street" | "city" | "state" | "zip" | "address">): string {
+  const cityLine = [c.city, [c.state, c.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  return [c.street, cityLine].filter(Boolean).join(", ") || c.address;
+}
 
 export function readCustomer(r: Record<string, unknown>, owed: number): Customer {
   return {
@@ -280,6 +303,17 @@ export function readCustomer(r: Record<string, unknown>, owed: number): Customer
     note: txt(r.note),
     active: r.active !== false,
     owed_cents: owed,
+    street: txt(r.street),
+    city: txt(r.city),
+    state: txt(r.state),
+    zip: txt(r.zip),
+    ok_mail: r.ok_mail === true,
+    ok_email: r.ok_email === true,
+    ok_text: r.ok_text === true,
+    ok_partners: r.ok_partners === true,
+    consent_on: okDay(r.consent_on) ? r.consent_on : null,
+    consent_by: txt(r.consent_by),
+    consent_how: txt(r.consent_how),
   };
 }
 
@@ -295,6 +329,21 @@ export function customerRow(input: Record<string, unknown>, manager: boolean): {
   const email = clip(input.email, 160);
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, message: "That email doesn't look right." };
   const row: Record<string, unknown> = { name, company: clip(input.company, 120), phone: clip(input.phone, 40), email, address: clip(input.address, 240), note: clip(input.note, 300) };
+  // The mailing address and what the customer agreed to hear about: anyone at the counter records these.
+  if (input.street !== undefined || input.city !== undefined || input.state !== undefined || input.zip !== undefined) {
+    const state = clip(input.state, 20).toUpperCase();
+    if (state && !/^[A-Z]{2}$/.test(state)) return { ok: false, message: "Enter the state as two letters, like IL." };
+    const zip = clip(input.zip, 10);
+    if (zip && !/^\d{5}(-\d{4})?$/.test(zip)) return { ok: false, message: "Enter the ZIP as 5 digits, or 9 with a dash." };
+    Object.assign(row, { street: clip(input.street, 160), city: clip(input.city, 80), state, zip });
+  }
+  if (CONSENT_FIELDS.some((f) => input[f] !== undefined)) {
+    const asked = Object.fromEntries(CONSENT_FIELDS.map((f) => [f, input[f] === true]));
+    if (asked.ok_partners && !asked.ok_mail && !asked.ok_email && !asked.ok_text) return { ok: false, message: "Tick how they agreed to be contacted: mail, email or text." };
+    if (asked.ok_email && !email) return { ok: false, message: "Add their email, or untick email." };
+    if (asked.ok_text && !clip(input.phone, 40)) return { ok: false, message: "Add their phone, or untick text." };
+    Object.assign(row, asked, { consent_how: clip(input.consent_how, 200) });
+  }
   if (!manager) {
     if (MANAGER_FIELDS.some((f) => input[f] !== undefined)) return { ok: false, message: "Only a manager can change a customer's account or tax setup." };
     return { ok: true, row };
