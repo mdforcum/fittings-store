@@ -9,6 +9,7 @@ import { dollarsToCents, type Storefront } from "@/lib/storefront";
 
 const centsText = (c: number) => (c / 100).toFixed(2);
 import type { Act, Say } from "../Admin";
+import { TEST_SHOP_ADMIN_HINT, TEST_SHOP_TAG } from "@/lib/test-shop";
 
 type Props = { data: AdminData; act: Act; say: Say };
 
@@ -89,6 +90,11 @@ function DealerBlock({ dealer, data, act, say }: { dealer: Dealer; data: AdminDa
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         />
       </label>
+      {dealer.is_test && (
+        <p className="hint loc-test">
+          <strong>{TEST_SHOP_TAG}.</strong> {TEST_SHOP_ADMIN_HINT}
+        </p>
+      )}
       {mine.length === 0 && <p className="hint">No locations yet.</p>}
       <ul className="loc-list">
         {mine.map((l) => (

@@ -17,6 +17,7 @@ import DealerStock from "./DealerStock";
 import { KIND_LABEL, monthName, monthOf, totals, type SettlementRow } from "@/lib/settlements";
 import SpaceMapper from "./admin/SpaceMapper";
 import { Toast, type ToastState } from "./ui";
+import { TEST_SHOP_NOTICE } from "@/lib/test-shop";
 
 type Reply = { ok: boolean; message?: string; data?: PortalData; result?: Record<string, unknown> };
 
@@ -666,6 +667,11 @@ export default function DealerPortal() {
   return (
     <>
     <main className="wrap portal" ref={page}>
+      {data.dealer.test && (
+        <p className="po-test" role="note">
+          {TEST_SHOP_NOTICE}
+        </p>
+      )}
       <header className="po-top">
         <div>
           <p className="eyebrow">Dealer orders</p>

@@ -6,6 +6,7 @@ import { COUNT_DAY_CHOICES, countBins, countDaysKey, isLoose, looseId, readCount
 import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "@/lib/pins";
 import { okEmail } from "@/lib/operations";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
+import { isTestShop } from "@/lib/test-shop";
 import { ELSEWHERE } from "@/lib/putaway";
 import { drawersToCheck, pendingOversells, runPos } from "@/lib/pos-server";
 import type { Oversell } from "@/lib/pos";
@@ -87,7 +88,8 @@ export type PortalStock = {
 export type PortalQuote = { carrier: string; service: string; days: number | null; price_cents: number; token: string };
 
 export type PortalData = {
-  dealer: { name: string };
+  /** test: a practice shop for checking the live site (supabase/add-test-shops.sql). */
+  dealer: { name: string; test: boolean };
   user: { email: string; name: string };
   /** Backroad Iron's support email, from Settings. */
   support_email: string;
@@ -170,7 +172,7 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
   };
   const waiting = await waitingCounts(db, s, rules.ready ? ((cr.data ?? []) as Array<Record<string, unknown>>) : []);
   const base = {
-    dealer: { name: s.dealer.name },
+    dealer: { name: s.dealer.name, test: isTestShop(dealerRow) },
     user: { email: s.user.email, name: s.user.name },
     support_email: ((st.data as { email?: string } | null)?.email ?? "").trim(),
     labels: readLabels(lab).on && !!env.shippo && !!env.secret,

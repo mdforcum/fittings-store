@@ -576,6 +576,10 @@ dialog.sheet { margin: 0 0 0 auto; width: min(440px, 100%); max-width: 100%; hei
 .portal .btn, .portal .tab, .portal select, .portal input { min-height: 48px; }
 .po-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px; padding: 18px 0 8px; }
 .po-top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* A test shop says so on every screen (not printed: a receipt carries the shop name). */
+.po-test { margin: 12px 0 0; padding: 10px 14px; background: var(--hold-bg); color: var(--hold); border: 2px solid var(--hold); font-weight: 700; }
+@media print { .po-test { display: none; } }
+.loc-test { padding: 8px 12px; background: var(--hold-bg); color: var(--hold); border: 1px solid var(--hold); }
 .po-tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); padding-bottom: 8px; margin-bottom: 12px; }
 .po-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
 .po-card { border: 1px solid var(--rule); background: var(--surface); padding: 14px; display: grid; gap: 12px; break-inside: avoid; }

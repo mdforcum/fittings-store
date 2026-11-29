@@ -3,7 +3,7 @@
 // the rules the screens share: checking a location, reading counts by
 // location, and saying where an order ships from.
 
-export type Dealer = { id: string; name: string; slug: string; alert_email?: string; alert_phone?: string };
+export type Dealer = { id: string; name: string; slug: string; alert_email?: string; alert_phone?: string; /** A practice shop for checking the live site. */ is_test?: boolean };
 
 export type StoreLocation = {
   id: string;

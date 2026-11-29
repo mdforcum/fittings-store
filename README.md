@@ -358,3 +358,29 @@ npm run check    # lint, type check, tests and production build: run before ever
 
 Money is stored in cents. Margin means profit as a share of the sell price:
 `price = cost / (1 - margin)`.
+
+### The test shop and the live check (`supabase/add-test-shops.sql`)
+
+One dealer on the live site exists only for checking it: **Test Shop (not real)**.
+A dealer marked `is_test` works like any other, so a check exercises the real
+thing, with three limits kept by the database: its locations can't opt in to
+Backroad Iron orders, it can't have a live store, and Backroad Iron itself can't
+be one. Its dealer page shows "This is a test shop. Nothing sold or counted here
+is real." on every screen, and admin tags it under Locations.
+
+- **Set it up, or change its password.** `node scripts/test-shop-setup.mjs <password file>`
+  makes a random password, writes it to that file (readable only by you, never
+  printed) and prints one SQL statement holding only its hashes. Run that
+  statement on the database as its owner. It makes the dealer, a "Test counter"
+  location, a manager and a worker login (`test-manager@backroadiron.test`,
+  `test-worker@backroadiron.test`), a tax rate marked as made up, 20 each of three
+  parts received on the record, and one customer. Running it again changes only
+  the password; `--rotate` makes a new one.
+- **Check the live site.** `E2E_PASSWORD_FILE=<password file> npm run live-check`
+  signs in as the manager, rings up one part for cash, voids the sale so the shelf
+  ends where it started, saves a customer's address and opens their record, then
+  signs in as the worker on a phone-sized screen. It stops before touching
+  anything if the page doesn't say it is a test shop. Each run leaves one voided
+  sale on the test shop's record. Run it after every deploy.
+- **Your own login.** Add one for the test shop from admin, under the dealer's
+  logins, the same as for any dealer.

@@ -50,6 +50,7 @@ import { locationShipFrom, mainLocationId } from "@/lib/operations";
 import { ActionError, dealerContacts, opsStatus, runOps } from "@/lib/operations-server";
 import { T, adminDb, env, getConfig, json, setConfig } from "@/lib/server";
 import { buyLabel, freshLabelUrl, getRates } from "@/lib/shippo";
+import { isTestShop, testShopProblem } from "@/lib/test-shop";
 
 export const dynamic = "force-dynamic";
 
@@ -209,6 +210,7 @@ async function loadData(db: SupabaseClient): Promise<AdminData> {
             slug: String(d.slug ?? ""),
             alert_email: typeof d.alert_email === "string" ? d.alert_email : "",
             alert_phone: typeof d.alert_phone === "string" ? d.alert_phone : "",
+            is_test: isTestShop(d),
           })) as Dealer[],
           locations: ((lo.data ?? []) as Array<Record<string, unknown>>).map(normalizeLocation).sort(byLocationOrder),
           default_location_id: ((s.data as { default_location_id?: string | null } | null)?.default_location_id ?? null),
@@ -959,6 +961,8 @@ export async function POST(req: Request) {
     return json({ ok: true, data: { ...(await loadData(db)), me }, result });
   } catch (e) {
     if (e instanceof ActionError) return json({ ok: false, message: e.message }, 400);
+    const testShop = e instanceof Error ? testShopProblem(e.message) : null;
+    if (testShop) return json({ ok: false, message: testShop }, 400);
     console.error("admin action failed", body.action, e);
     // Stripe and Shippo explain their own refusals well; pass those through.
     const external = /^(stripe|label)\./.test(str(body.action, 40));
