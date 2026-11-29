@@ -203,24 +203,34 @@ end; $$;
 -- Void a sale. Parts go back on the shelf: all of them, except that a part
 -- still waiting on a manager's count gets back only what the sale really took
 -- off the count (the rest was never on it). That part stays waiting.
+-- Voiding a sale. A counter sale's parts go back on the shelf. A work order's
+-- invoice (supabase/add-service.sql) moves no stock: its parts came off the shelf
+-- when they were pulled for the job, and they stay on the work order, which
+-- reopens. This same definition is in add-pos-oversell.sql and add-service.sql,
+-- so it does not matter which file ran last.
 create or replace function shop.fittings_pos_void(p_dealer uuid, p_sale bigint, p_reason text, p_by uuid, p_by_name text)
 returns void language plpgsql set search_path = shop, public as $$
 declare
   s fittings_pos_sales%rowtype;
+  v_service boolean;
 begin
   select * into s from fittings_pos_sales where id = p_sale and dealer_id = p_dealer for update;
   if not found then raise exception 'no such sale'; end if;
   if s.voided_at is not null then raise exception 'already void'; end if;
   if length(btrim(coalesce(p_reason, ''))) < 3 then raise exception 'say why'; end if;
-  perform set_config('shop.move_kind', 'return', true);
-  perform set_config('shop.move_note', left('Voided counter sale #' || s.id || ': ' || p_reason, 200), true);
-  insert into fittings_onhand (product_id, location_id, qty)
-    select l->>'product_id', s.location_id,
-      (l->>'qty')::integer - coalesce((select o.sold_qty - o.system_qty from fittings_pos_oversells o where o.sale_id = s.id and o.product_id = l->>'product_id' and o.settled_at is null), 0)
-    from jsonb_array_elements(s.lines) l
-  on conflict (product_id, location_id) do update set qty = fittings_onhand.qty + excluded.qty, updated_at = now();
-  perform set_config('shop.move_kind', '', true);
-  perform set_config('shop.move_note', '', true);
+  -- Read through JSON so this works before add-service.sql has added the column.
+  v_service := (to_jsonb(s)->>'work_order_id') is not null;
+  if not v_service then
+    perform set_config('shop.move_kind', 'return', true);
+    perform set_config('shop.move_note', left('Voided counter sale #' || s.id || ': ' || p_reason, 200), true);
+    insert into fittings_onhand (product_id, location_id, qty)
+      select l->>'product_id', s.location_id,
+        (l->>'qty')::integer - coalesce((select o.sold_qty - o.system_qty from fittings_pos_oversells o where o.sale_id = s.id and o.product_id = l->>'product_id' and o.settled_at is null), 0)
+      from jsonb_array_elements(s.lines) l
+    on conflict (product_id, location_id) do update set qty = fittings_onhand.qty + excluded.qty, updated_at = now();
+    perform set_config('shop.move_kind', '', true);
+    perform set_config('shop.move_note', '', true);
+  end if;
   insert into fittings_pos_payments (dealer_id, sale_id, kind, amount_cents, ref, on_account, taken_by, taken_by_name)
     select p_dealer, s.id, p.kind, -sum(p.amount_cents)::integer, 'Void', false, p_by, left(coalesce(p_by_name, ''), 80)
     from fittings_pos_payments p where p.sale_id = s.id group by p.kind having sum(p.amount_cents) <> 0;

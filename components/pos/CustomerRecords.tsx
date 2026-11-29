@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { money, saleNumber } from "@/lib/pos";
 import { RECORDS_NOT_SET_UP, machineName, type Contact, type CustomerRecord, type Machine } from "@/lib/pos-records";
+import { STATUS_WORDS, machineName as jobMachine, workOrderNumber, type WorkOrder } from "@/lib/service";
 import { dayText, type Call, type Me, type PosData } from "./types";
 
 type CDraft = { id: string | null; name: string; role: string; phone: string; email: string; can_charge: boolean; active: boolean };
@@ -17,11 +18,15 @@ export default function CustomerRecords({ customerId, pos, me, call, onOpenSale 
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
+  // Work orders for this customer. Null until loaded, or when service isn't switched on.
+  const [jobs, setJobs] = useState<WorkOrder[] | null>(null);
 
   const load = useCallback(async () => {
     const r = await call({ action: "pos.customer.get", customer_id: customerId });
     if (r.ok && r.result?.record) setRec(r.result.record as CustomerRecord);
     else setNote({ text: r.message ?? "This customer's record could not be loaded. Try again.", bad: true });
+    const s = await call({ action: "service.history", customer_id: customerId });
+    setJobs(s.ok && Array.isArray(s.result?.jobs) ? (s.result.jobs as WorkOrder[]) : null);
   }, [call, customerId]);
   useEffect(() => {
     const t = setTimeout(() => void load(), 0);
@@ -219,6 +224,31 @@ export default function CustomerRecords({ customerId, pos, me, call, onOpenSale 
                   <span className="hint">
                     {n.by_name}, {new Date(n.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
                   </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+
+      {jobs && (
+        <>
+          <h4>Repair history</h4>
+          {jobs.length === 0 ? (
+            <p className="hint">No work orders yet. Write one up on the Service tab.</p>
+          ) : (
+            <ul className="pos-list">
+              {jobs.map((j) => (
+                <li key={j.id} className="pos-rate">
+                  <strong>
+                    {workOrderNumber(code(j.location_id), j.id)} · {dayText(j.created_at.slice(0, 10))} · {STATUS_WORDS[j.status]}
+                  </strong>
+                  <span>{[jobMachine(j), j.machine_serial ? `serial ${j.machine_serial}` : "", j.hours_in !== null ? `${j.hours_in.toLocaleString("en-US")} hours` : ""].filter(Boolean).join(" · ") || "No machine written down"}</span>
+                  <span className="hint">
+                    {j.complaint}
+                    {j.correction ? ` Done: ${j.correction}` : ""}
+                  </span>
+                  <span className="hint">{money(j.subtotal_cents)} before tax</span>
                 </li>
               ))}
             </ul>

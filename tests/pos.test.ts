@@ -107,7 +107,7 @@ test("a worker saves a customer's name and contact; account and tax setup are a 
 
 const sale = (id: number, o: Partial<Sale>): Sale => ({
   id, location_id: "L", customer_id: null, customer_name: "", lines: [], subtotal_cents: 1000, taxed: true, tax_rate: 0.075, tax_cents: 75, total_cents: 1075, exempt_reason: "", exempt_note: "", terms_days: 0,
-  due_on: null, sold_on: "2026-11-29", rung_by_name: "Kim", note: "", voided: false, voided_by: "", void_reason: "", created_at: "2026-11-29T16:00:00Z", payments: [], ...o,
+  due_on: null, sold_on: "2026-11-29", rung_by_name: "Kim", note: "", voided: false, voided_by: "", void_reason: "", created_at: "2026-11-29T16:00:00Z", taxable_cents: null, work_order_id: null, payments: [], ...o,
 });
 const pay = (kind: "cash" | "check" | "card" | "other", amount_cents: number, at = "2026-11-29T16:00:00Z", on_account = false) => ({ kind, amount_cents, ref: "", on_account, taken_by_name: "Kim", created_at: at });
 

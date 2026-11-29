@@ -27,7 +27,7 @@ CHANGES=(
   operations dealer-labels label-voids zip-miles dealer-roles pull-marks
   dealer-pins return-checks staff-logins dealer-owners staff-counts
   shelf-spots space-maps space-map-locations part-bins
-  pos pos-oversell pos-drawers pos-customer-records test-shops equipment
+  pos pos-oversell pos-drawers pos-customer-records test-shops equipment service
 )
 
 q() { psql -v ON_ERROR_STOP=1 -q "$@"; }

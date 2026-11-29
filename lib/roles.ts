@@ -168,6 +168,18 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} ${d.new ? "added" : "changed"} customer ${String(d.customer ?? "")}`;
     case "pos_settings":
       return `${who} changed the counter's settings`;
+    case "service_opened":
+      return `${who} ${d.estimate ? "wrote up an estimate" : "opened work order"} ${String(d.number ?? "")}${d.shop_job ? " on a shop unit" : d.customer ? ` for ${String(d.customer)}` : ""}${d.machine ? `: ${String(d.machine)}` : ""}`;
+    case "service_status": {
+      const now: Record<string, string> = { open: "opened", waiting: "marked waiting", done: "marked done", closed: "closed", cancelled: "cancelled" };
+      return `${who} ${now[String(d.now)] ?? "changed"} work order ${String(d.number ?? "")}${d.why ? `: ${String(d.why)}` : ""}`;
+    }
+    case "service_approved":
+      return `${who} wrote down the customer's OK on work order ${String(d.number ?? "")}: ${String(d.by ?? "")}${d.cents != null ? `, up to $${(Number(d.cents) / 100).toFixed(2)}` : ""}`;
+    case "service_invoiced":
+      return `${who} billed work order ${String(d.number ?? "")}${d.customer ? ` to ${String(d.customer)}` : ""} for $${(Number(d.total_cents ?? 0) / 100).toFixed(2)} (invoice ${String(d.invoice ?? "")})`;
+    case "service_settings":
+      return `${who} set the shop's labor rate to $${(Number(d.labor_rate_cents ?? 0) / 100).toFixed(2)} an hour${d.tax_labor ? ", with sales tax on labor" : ""}`;
     case "equip_added":
       return `${who} added a unit to equipment: ${String(d.unit ?? "")}${d.stock_number ? ` (${String(d.stock_number)})` : ""}`;
     case "equip_changed":

@@ -576,6 +576,32 @@ dialog.sheet { margin: 0 0 0 auto; width: min(440px, 100%); max-width: 100%; hei
 .portal .btn, .portal .tab, .portal select, .portal input { min-height: 48px; }
 .po-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px; padding: 18px 0 8px; }
 .po-top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Service: work orders. */
+.rc-job { display: grid; gap: 4px; margin: 8px 0; padding: 8px 0; border-top: 1px solid var(--rule); }
+.rc-job dt { font-weight: 700; }
+.rc-job dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sv-list, .sv-lines { display: grid; gap: 10px; padding: 0; list-style: none; }
+.sv-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--rule); background: var(--surface); }
+.sv-card .btn { min-height: 48px; }
+.sv-what { display: grid; gap: 2px; min-width: 0; }
+.sv-what strong, .sv-line strong { overflow-wrap: anywhere; }
+.sv-late { color: var(--bad); font-weight: 700; }
+.sv-warn { margin: 0; padding: 10px 12px; border-left: 4px solid var(--hold); background: var(--hold-bg); color: var(--hold); font-weight: 600; }
+.sv-job { display: grid; gap: 10px; }
+.sv-job > .btn, .sv-job .eq-acts .btn, .sv-line-acts .btn { min-height: 48px; justify-self: start; }
+.sv-tag { display: inline-block; margin-left: 10px; padding: 1px 8px; border: 1px solid var(--rule); background: var(--surface); font-size: .9rem; font-weight: 700; vertical-align: middle; }
+.sv-tag.done { border-color: var(--ok); background: var(--ok-bg); }
+.sv-tag.waiting, .sv-tag.estimate { border-color: var(--hold); background: var(--hold-bg); color: var(--hold); }
+.sv-words { display: grid; gap: 2px; margin: 0; }
+.sv-words dt { font-weight: 700; margin-top: 6px; }
+.sv-words dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sv-lines li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start; padding: 10px; border: 1px solid var(--rule); background: var(--surface); }
+.sv-line { display: grid; gap: 2px; min-width: 0; }
+.sv-amt { font-weight: 700; white-space: nowrap; }
+.sv-line-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.sv-totals { max-width: 480px; }
+.sv-pick { display: grid; gap: 2px; width: 100%; min-height: 48px; text-align: left; justify-items: start; }
+@media (min-width: 640px) { .sv-card { grid-template-columns: 1fr auto; align-items: center; } }
 /* Equipment for sale: the public pages. */
 .eqp { padding-bottom: 48px; font-size: 1.125rem; }
 .eqp > h1 { font: 800 2rem/1.1 var(--display); text-transform: uppercase; letter-spacing: .02em; margin: 18px 0 14px; }

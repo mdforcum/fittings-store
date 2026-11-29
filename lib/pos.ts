@@ -178,7 +178,23 @@ export function paymentProblem(payments: Payment[], total: number, settings: Pos
 export const changeDue = (given: number, due: number) => Math.max(0, given - due);
 
 // ---- Sales and customers as the page reads them -------------------------------------------
-export type SaleLine = { product_id: string; name: string; part_number: string; qty: number; price_cents: number };
+/** What a line on a sale is: a part off the shelf, or (on a work order's invoice) labor or another charge. */
+export type LineKind = "part" | "labor" | "other";
+export type SaleLine = {
+  /** Empty for labor and other charges. */
+  product_id: string;
+  name: string;
+  part_number: string;
+  /** How many; hours for labor. */
+  qty: number;
+  price_cents: number;
+  kind: LineKind;
+  /** What the line comes to. Zero when it wasn't charged. */
+  amount_cents: number;
+  no_charge: boolean;
+  /** Who did the work, on a labor line. */
+  tech_name: string;
+};
 export type Sale = {
   id: number;
   location_id: string;
@@ -201,11 +217,40 @@ export type Sale = {
   voided_by: string;
   void_reason: string;
   created_at: string;
+  /** The part of the subtotal sales tax was figured on. Null on a counter sale: all of it. */
+  taxable_cents: number | null;
+  /** The work order this is the invoice for, if it is one. */
+  work_order_id: number | null;
   payments: Array<Payment & { on_account: boolean; taken_by_name: string; created_at: string }>;
 };
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
 const txt = (v: unknown) => (typeof v === "string" ? v : "");
+
+/** One line of a sale as stored. A counter sale's lines are all parts, with no kind or amount written down. */
+export function readLine(l: Record<string, unknown>): SaleLine {
+  const kind: LineKind = l.kind === "labor" || l.kind === "other" ? l.kind : "part";
+  const qty = num(l.qty);
+  const price = num(l.price_cents);
+  return {
+    product_id: txt(l.product_id),
+    name: txt(l.name),
+    part_number: txt(l.part_number),
+    qty,
+    price_cents: price,
+    kind,
+    amount_cents: l.amount_cents == null ? Math.round(qty * price) : num(l.amount_cents),
+    no_charge: l.no_charge === true,
+    tech_name: txt(l.tech_name),
+  };
+}
+
+/** The sale's subtotal split by what the lines are. */
+export function lineTotals(lines: SaleLine[]): Record<LineKind, number> {
+  const out: Record<LineKind, number> = { part: 0, labor: 0, other: 0 };
+  for (const l of lines) out[l.kind] += l.amount_cents;
+  return out;
+}
 
 export function readSale(row: Record<string, unknown>, payments: Array<Record<string, unknown>>): Sale {
   return {
@@ -213,7 +258,7 @@ export function readSale(row: Record<string, unknown>, payments: Array<Record<st
     location_id: txt(row.location_id),
     customer_id: typeof row.customer_id === "string" ? row.customer_id : null,
     customer_name: txt(row.customer_name),
-    lines: (Array.isArray(row.lines) ? (row.lines as Array<Record<string, unknown>>) : []).map((l) => ({ product_id: txt(l.product_id), name: txt(l.name), part_number: txt(l.part_number), qty: num(l.qty), price_cents: num(l.price_cents) })),
+    lines: (Array.isArray(row.lines) ? (row.lines as Array<Record<string, unknown>>) : []).map(readLine),
     subtotal_cents: num(row.subtotal_cents),
     taxed: row.taxed === true,
     tax_rate: num(row.tax_rate),
@@ -230,6 +275,8 @@ export function readSale(row: Record<string, unknown>, payments: Array<Record<st
     voided_by: txt(row.voided_by),
     void_reason: txt(row.void_reason),
     created_at: txt(row.created_at),
+    taxable_cents: row.taxable_cents == null ? null : num(row.taxable_cents),
+    work_order_id: row.work_order_id == null ? null : num(row.work_order_id),
     payments: payments
       .filter((p) => num(p.sale_id) === num(row.id))
       .map((p) => ({ kind: (PAY_KINDS.includes(p.kind as PayKind) ? p.kind : "other") as PayKind, amount_cents: num(p.amount_cents), ref: txt(p.ref), on_account: p.on_account === true, taken_by_name: txt(p.taken_by_name), created_at: txt(p.created_at) })),
@@ -417,8 +464,10 @@ export type Report = {
   to: string;
   sales: number;
   subtotal_cents: number;
-  /** Sales that had tax charged, before tax. */
+  /** What sales tax was figured on, before tax. */
   taxed_sales_cents: number;
+  /** On sales with tax: the lines tax was not figured on (labor and other charges on work orders). */
+  untaxed_lines_cents: number;
   tax_cents: number;
   /** Sales with no tax, before tax, by reason. */
   untaxed: Record<ExemptReason, { sales: number; cents: number }>;
@@ -439,7 +488,7 @@ const zeroKinds = (): Record<PayKind, number> => ({ cash: 0, check: 0, card: 0, 
  * rung; money counts on the day it was taken, at the shop's clock.
  */
 export function report(sales: Sale[], from: string, to: string, tz: string): Report {
-  const r: Report = { from, to, sales: 0, subtotal_cents: 0, taxed_sales_cents: 0, tax_cents: 0, untaxed: { farm: { sales: 0, cents: 0 }, resale: { sales: 0, cents: 0 }, other: { sales: 0, cents: 0 } }, total_cents: 0, charged_cents: 0, taken: zeroKinds(), on_account: zeroKinds(), voids: [] };
+  const r: Report = { from, to, sales: 0, subtotal_cents: 0, taxed_sales_cents: 0, untaxed_lines_cents: 0, tax_cents: 0, untaxed: { farm: { sales: 0, cents: 0 }, resale: { sales: 0, cents: 0 }, other: { sales: 0, cents: 0 } }, total_cents: 0, charged_cents: 0, taken: zeroKinds(), on_account: zeroKinds(), voids: [] };
   const inRange = (day: string) => day >= from && day <= to;
   for (const s of sales) {
     if (inRange(s.sold_on)) {
@@ -449,7 +498,11 @@ export function report(sales: Sale[], from: string, to: string, tz: string): Rep
         r.subtotal_cents += s.subtotal_cents;
         r.tax_cents += s.tax_cents;
         r.total_cents += s.total_cents;
-        if (s.taxed) r.taxed_sales_cents += s.subtotal_cents;
+        if (s.taxed) {
+          const taxable = s.taxable_cents ?? s.subtotal_cents;
+          r.taxed_sales_cents += taxable;
+          r.untaxed_lines_cents += s.subtotal_cents - taxable;
+        }
         else if (s.exempt_reason) {
           r.untaxed[s.exempt_reason].sales += 1;
           r.untaxed[s.exempt_reason].cents += s.subtotal_cents;

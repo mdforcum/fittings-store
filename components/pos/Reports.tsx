@@ -73,13 +73,19 @@ export default function Reports({ pos, call }: { pos: PosData; call: Call }) {
               <dd>{r.sales}</dd>
             </div>
             <div>
-              <dt>Parts sold, before tax</dt>
+              <dt>Sold, before tax</dt>
               <dd>{money(r.subtotal_cents)}</dd>
             </div>
             <div>
-              <dt>Sales with tax, before tax</dt>
+              <dt>Sales tax was figured on</dt>
               <dd>{money(r.taxed_sales_cents)}</dd>
             </div>
+            {r.untaxed_lines_cents > 0 && (
+              <div>
+                <dt>Labor and other charges with no sales tax</dt>
+                <dd>{money(r.untaxed_lines_cents)}</dd>
+              </div>
+            )}
             {EXEMPT_REASONS.filter((x) => r.untaxed[x].sales > 0).map((x) => (
               <div key={x}>
                 <dt>

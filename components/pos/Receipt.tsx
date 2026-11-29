@@ -2,10 +2,14 @@
 // One sale as a receipt or invoice: what was sold, the tax, how it was paid
 // and what is still owed. Prints on its own. A manager can void it here.
 import { useState } from "react";
-import { EXEMPT_WORDS, PAY_WORDS, money, owedOn, rateText, saleNumber, termsText, type Sale } from "@/lib/pos";
+import { EXEMPT_WORDS, PAY_WORDS, lineTotals, money, owedOn, rateText, saleNumber, termsText, type Sale } from "@/lib/pos";
+import { workOrderNumber } from "@/lib/service";
 import { dayText, type Call, type Me, type PosData } from "./types";
 
-export default function Receipt({ sale, pos, dealerName, me, change, call, onData, onBack }: { sale: Sale; pos: PosData; dealerName: string; me: Me; change: number; call: Call; onData: (r: Record<string, unknown>) => void; onBack: () => void }) {
+/** The job behind a work order's invoice, printed on it when it is known. */
+export type ReceiptJob = { machine: string; serial: string; hours_in: number | null; complaint: string; cause: string; correction: string };
+
+export default function Receipt({ sale, pos, dealerName, me, change, call, onData, onBack, backLabel = "New sale", job = null }: { sale: Sale; pos: PosData; dealerName: string; me: Me; change: number; call: Call; onData: (r: Record<string, unknown>) => void; onBack: () => void; backLabel?: string; job?: ReceiptJob | null }) {
   const [voiding, setVoiding] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -13,6 +17,8 @@ export default function Receipt({ sale, pos, dealerName, me, change, call, onDat
   const shop = pos.locations.find((l) => l.id === sale.location_id);
   const owed = owedOn(sale);
   const number = saleNumber(shop?.code ?? "", sale.id);
+  const split = lineTotals(sale.lines);
+  const service = sale.work_order_id !== null;
 
   async function voidIt() {
     setBusy(true);
@@ -35,9 +41,39 @@ export default function Receipt({ sale, pos, dealerName, me, change, call, onDat
             {owed > 0 ? "Invoice" : "Receipt"} {number} · {dayText(sale.sold_on)}
           </span>
           {sale.customer_name && <span>Sold to: {sale.customer_name}</span>}
-          {sale.note && <span>Picked up by or PO: {sale.note}</span>}
+          {service ? <span>Work order {workOrderNumber(shop?.code ?? "", sale.work_order_id ?? 0)}</span> : sale.note && <span>Picked up by or PO: {sale.note}</span>}
           {sale.rung_by_name && <span>Rung up by: {sale.rung_by_name}</span>}
         </header>
+        {job && (
+          <dl className="rc-job">
+            {job.machine && (
+              <div>
+                <dt>Machine</dt>
+                <dd>
+                  {job.machine}
+                  {job.serial ? ` · serial ${job.serial}` : ""}
+                  {job.hours_in !== null ? ` · ${job.hours_in.toLocaleString("en-US")} hours` : ""}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>What was wrong</dt>
+              <dd>{job.complaint}</dd>
+            </div>
+            {job.cause && (
+              <div>
+                <dt>What was found</dt>
+                <dd>{job.cause}</dd>
+              </div>
+            )}
+            {job.correction && (
+              <div>
+                <dt>What was done</dt>
+                <dd>{job.correction}</dd>
+              </div>
+            )}
+          </dl>
+        )}
         {sale.voided && (
           <p className="rc-void">
             VOID{sale.void_reason ? `: ${sale.void_reason}` : ""}
@@ -47,33 +83,47 @@ export default function Receipt({ sale, pos, dealerName, me, change, call, onDat
         <table>
           <thead>
             <tr>
-              <th scope="col">Part</th>
+              <th scope="col">{service ? "Work and parts" : "Part"}</th>
               <th scope="col">Qty</th>
               <th scope="col">Each</th>
               <th scope="col">Amount</th>
             </tr>
           </thead>
           <tbody>
-            {sale.lines.map((l) => (
-              <tr key={l.product_id}>
+            {sale.lines.map((l, i) => (
+              <tr key={`${l.product_id}-${i}`}>
                 <td>
+                  {l.kind === "labor" ? "Labor: " : ""}
                   {l.name}
                   {l.part_number ? <span className="hint"> {l.part_number}</span> : null}
+                  {l.kind === "labor" && l.tech_name ? <span className="hint"> ({l.tech_name})</span> : null}
                 </td>
-                <td>{l.qty}</td>
+                <td>{l.kind === "labor" ? `${l.qty} hr` : l.qty}</td>
                 <td>{money(l.price_cents)}</td>
-                <td>{money(l.price_cents * l.qty)}</td>
+                <td>{l.no_charge ? "No charge" : money(l.amount_cents)}</td>
               </tr>
             ))}
           </tbody>
         </table>
         <dl className="pos-totals">
+          {service && split.labor > 0 && (
+            <div>
+              <dt>Labor</dt>
+              <dd>{money(split.labor)}</dd>
+            </div>
+          )}
           <div>
             <dt>Parts</dt>
-            <dd>{money(sale.subtotal_cents)}</dd>
+            <dd>{money(split.part)}</dd>
           </div>
+          {split.other > 0 && (
+            <div>
+              <dt>Other charges</dt>
+              <dd>{money(split.other)}</dd>
+            </div>
+          )}
           <div>
-            <dt>{sale.taxed ? `Sales tax (${rateText(sale.tax_rate)})` : `No sales tax${sale.exempt_reason ? `: ${EXEMPT_WORDS[sale.exempt_reason]}` : ""}`}</dt>
+            <dt>{sale.taxed ? `Sales tax (${rateText(sale.tax_rate)}${sale.taxable_cents !== null && sale.taxable_cents !== sale.subtotal_cents ? ` on ${money(sale.taxable_cents)}` : ""})` : `No sales tax${sale.exempt_reason ? `: ${EXEMPT_WORDS[sale.exempt_reason]}` : ""}`}</dt>
             <dd>{money(sale.tax_cents)}</dd>
           </div>
           {!sale.taxed && sale.exempt_note && (
@@ -114,7 +164,7 @@ export default function Receipt({ sale, pos, dealerName, me, change, call, onDat
       )}
       <div className="inline pos-noprint">
         <button type="button" className="btn pos-main" onClick={onBack}>
-          New sale
+          {backLabel}
         </button>
         <button type="button" className="btn ghost" onClick={() => window.print()}>
           Print

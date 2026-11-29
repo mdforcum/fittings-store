@@ -536,7 +536,7 @@ try {
   // ---- The report.
   await clickText("Report", S); await sleep(1500);
   t = await pos(S);
-  check("the day's report adds up sales, tax, no-tax sales, accounts and money by kind", t.includes("Sales rung up 2") && t.includes("Parts sold, before tax $12.00") && t.includes("No sales tax: Farm use, certificate on file (2) $12.00") && t.includes("Sales tax charged $0.00") && t.includes("Put on customers' accounts $11.00") && t.includes("Check $1.00") && t.includes("Cash ($5.00 of it paid on account) $5.00") && t.includes("All money taken $6.00"), t.slice(0, 900));
+  check("the day's report adds up sales, tax, no-tax sales, accounts and money by kind", t.includes("Sales rung up 2") && t.includes("Sold, before tax $12.00") && t.includes("Sales tax was figured on $0.00") && !t.includes("Labor and other charges with no sales tax") && t.includes("No sales tax: Farm use, certificate on file (2) $12.00") && t.includes("Sales tax charged $0.00") && t.includes("Put on customers' accounts $11.00") && t.includes("Check $1.00") && t.includes("Cash ($5.00 of it paid on account) $5.00") && t.includes("All money taken $6.00"), t.slice(0, 900));
   check("it lists the voided sale and who owes", t.includes("Voided sales") && t.includes("Rang the wrong hose end (Doc)") && t.includes("Dale Farmer") && t.includes("$6.00"), t.slice(t.indexOf("Voided"), t.indexOf("Voided") + 300));
   fit = await S.evaluate(() => ({ wide: document.documentElement.scrollWidth > window.innerWidth + 1 }));
   check("the report fits a phone", !fit.wide);

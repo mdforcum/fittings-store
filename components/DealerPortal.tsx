@@ -19,10 +19,11 @@ import SpaceMapper from "./admin/SpaceMapper";
 import { Toast, type ToastState } from "./ui";
 import { TEST_SHOP_NOTICE } from "@/lib/test-shop";
 import DealerEquipment from "./DealerEquipment";
+import DealerService from "./DealerService";
 
 type Reply = { ok: boolean; message?: string; data?: PortalData; result?: Record<string, unknown> };
 
-const DEALER_VIEWS = ["home", "open", "done", "counter", "stock", "equipment", "statement", "layout"] as const;
+const DEALER_VIEWS = ["home", "open", "done", "counter", "service", "stock", "equipment", "statement", "layout"] as const;
 type DealerView = (typeof DEALER_VIEWS)[number];
 
 /** How often a shared scanner looks at the clock to see whether it has sat idle. */
@@ -726,6 +727,7 @@ export default function DealerPortal() {
             ["open", `To pull (${open.length})`],
             ["done", "Done"],
             ["counter", "Counter"],
+            ["service", "Service"],
             ["stock", "Stock"],
             ["equipment", "Equipment"],
             ["statement", "Statement"],
@@ -764,6 +766,8 @@ export default function DealerPortal() {
         <SpaceMapper scope="dealer" say={say} />
       ) : view === "counter" ? (
         <DealerPos data={data} call={call} />
+      ) : view === "service" ? (
+        <DealerService data={data} call={call} />
       ) : view === "equipment" ? (
         <DealerEquipment manager={data.me.role === "manager"} supportEmail={data.support_email} call={call} />
       ) : view === "stock" ? (

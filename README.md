@@ -206,6 +206,57 @@ location, and every request is made under a sign-in.
 - Each map records who started it and who changed it last, and each photo who
   added it. A map gets 30 photo reads a day.
 
+## Service: work orders (`supabase/add-service.sql`)
+
+The dealer page has a **Service** tab. A work order is one job on one machine:
+what the customer says is wrong, what the tech found, what was done, the labor,
+the parts and any other charges, the customer's OK, and the bill.
+
+- **Writing one up.** Pick the customer and one of the machines on their record,
+  or type a machine: it is saved to their record, with the hours on the meter. A
+  job can start open or as an **estimate**. A job on one of the dealer's own
+  units (from Equipment, or typed) is a **shop job**: it is never billed.
+- **Where a job stands.** Estimate, open, waiting (it must say on what), done,
+  then billed. A shop job ends as closed. Either kind can be cancelled, with a
+  reason, once any pulled parts are back on the shelf. The list groups jobs by
+  where they stand and flags a job past its promised day.
+- **Lines.** Labor (a tech, hours to two places, a rate), parts (from the
+  catalog), and other charges (work sent out, shop supplies, a part not in the
+  catalog). A line is never edited or deleted: it is taken off and a new one
+  added, and the record keeps both.
+- **Parts and the shelf.** On an estimate a part is only a quote. On an open job
+  a part is **pulled**: it comes off that shop's shelf count then, on the record,
+  like a counter sale. More than the shelf holds is refused; the part can go on
+  the job "not pulled yet" and be pulled when it comes in. Taking a pulled part
+  off the job puts it back. A part waiting on a manager's count can't be pulled.
+- **The customer's OK.** Who said yes, how (in person, phone, text, email,
+  signed), up to how much, and who wrote it down. The job shows a warning when it
+  runs past that amount.
+- **Billing.** `fittings_service_invoice()` turns the job into one counter
+  invoice, paid in full by cash, check or card, or put on the customer's account.
+  From then on it is a counter sale like any other: statements, who-owes, cash
+  drawers and the report all include it. Sales tax is figured on the taxable
+  lines only: parts always; labor as the shop's setting says; another charge as
+  its own box says. The invoice prints the machine and the write-up. A job with
+  parts not pulled can't be billed, and billing moves no stock.
+- **Voiding.** A manager voids the invoice like any sale. The payment is handed
+  back on the record, no stock moves, and the job reopens as done with its parts
+  still on it, ready to fix and bill again.
+- **Who can do what.** Anyone signed in writes up jobs, adds lines at the shop's
+  labor rate and the list price, moves a job along, writes down the OK and bills
+  it. A manager sets the labor rate and whether labor is taxed (Service
+  settings), changes a rate or price on a line, marks a line as not charged,
+  cancels a job, opens a closed one again, and voids an invoice.
+- **Repair history.** A customer's record on the Counter tab lists their work
+  orders with the machine, the hours, what was wrong and what was done.
+- **The record.** The database writes each job's history itself (opened, moved,
+  given to a tech, OK'd, each line added, pulled or taken off, billed, reopened),
+  and the app can change lines and that record only through the database's own
+  functions.
+
+Not built yet: a tech's time clock, printed work orders and estimates for a
+signature, warranty claims, and a "jobs to bill" tile on Home.
+
 ## Equipment inventory (`supabase/add-equipment.sql`)
 
 The dealer page has an **Equipment** tab: the machines that dealer has for sale.
@@ -414,7 +465,7 @@ database.
 - **Browser tests** (`e2e/`). `e2e/run.mjs` builds the site pointed at
   `e2e/fake.mjs`, a local stand-in for the database, and drives Chrome through
   the back-office header, dealer logins, return checks, counting and the shelf
-  map, the whole counter, and equipment. `npm run e2e -- counter` runs one. The stand-in
+  map, the whole counter, equipment, and service work orders. `npm run e2e -- counter` runs one. The stand-in
   has no database rules of its own (no triggers or unique indexes): those are
   what the database tests are for. The test build replaces `.next`, so build
   again before anything that needs the real one. Screenshots go to `SHOTS_DIR`,
