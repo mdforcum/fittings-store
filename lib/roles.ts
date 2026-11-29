@@ -134,6 +134,22 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} started a return on${order}: ${Number(d.parts ?? 0)} part${Number(d.parts ?? 0) === 1 ? "" : "s"} brought back`;
     case "return_checked":
       return `${who} checked a return on${order}: ${String(d.back ?? 0)} of ${String(d.asked ?? "?")} came back`;
+    case "pos_sale": {
+      const total = typeof d.total_cents === "number" ? ` for $${(d.total_cents / 100).toFixed(2)}` : "";
+      const owed = typeof d.owed_cents === "number" && d.owed_cents > 0 ? `, $${(d.owed_cents / 100).toFixed(2)} on account` : "";
+      const tax = d.taxed === false ? ", no sales tax" : "";
+      return `${who} rang up counter sale ${String(d.number ?? "")}${d.customer ? ` to ${String(d.customer)}` : ""}${total}${owed}${tax}`;
+    }
+    case "pos_payment":
+      return `${who} took $${(Number(d.amount_cents ?? 0) / 100).toFixed(2)} on account from ${String(d.customer || "a customer")}`;
+    case "pos_void":
+      return `${who} voided counter sale ${String(d.number ?? "")}: ${String(d.reason ?? "")}`;
+    case "pos_customer":
+      return `${who} ${d.new ? "added" : "changed"} customer ${String(d.customer ?? "")}`;
+    case "pos_settings":
+      return `${who} changed the counter's settings`;
+    case "pos_rate":
+      return `${who} set the sales tax rate to ${(Math.round(Number(d.rate ?? 0) * 100000) / 1000).toString()}% from ${String(d.effective_from ?? "")}`;
     case "map_added": {
       const codes = Array.isArray(d.codes) ? (d.codes as unknown[]).map(String) : [];
       const n = Number(d.n ?? codes.length) || codes.length;

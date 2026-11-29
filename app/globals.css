@@ -876,6 +876,58 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
 .dc-all .btn { min-height: 48px; }
 .dc-ok { color: var(--ok); font-size: .88rem; }
 .dc .btn { min-height: 48px; }
+/* The counter (dealer page): ring up, take payment, customers, report. */
+.pos { font-size: 18px; }
+.pos h3 { margin: 6px 0 0; font-size: 1.15rem; }
+.pos h4 { margin: 12px 0 4px; font-size: 1rem; }
+.pos-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.pos-nav .tab { min-height: 48px; }
+.pos-step { display: grid; gap: 12px; max-width: 720px; }
+.pos .field { min-height: 48px; width: 100%; box-sizing: border-box; font-size: 18px; }
+.pos textarea.field { min-height: 96px; }
+.pos label { display: grid; gap: 4px; font-weight: 600; }
+.pos-check { display: flex !important; align-items: center; gap: 10px; min-height: 48px; font-weight: 500 !important; }
+.pos-check input { width: 24px; height: 24px; flex: none; }
+.pos-main { min-height: 56px; font-size: 1.1rem; }
+.pos-found, .pos-list, .pos-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pos-found .btn, .pos-list .btn { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; text-align: left; min-height: 48px; height: auto; white-space: normal; }
+.pos-lines li { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--rule); background: var(--paper, #fff); }
+.pos-line-name { display: grid; gap: 2px; }
+.pos-qty { display: flex; gap: 6px; align-items: center; }
+.pos-qty .btn { min-width: 48px; font-size: 1.3rem; }
+.pos-qty .field { width: 84px; text-align: center; }
+.pos-price { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px; }
+.pos-price label { max-width: 160px; }
+.pos-who, .pos-tax { display: grid; gap: 8px; }
+.pos-pay { display: grid; gap: 8px; border: 1px solid var(--rule); padding: 10px; margin: 0; }
+.pos-pay legend { font-weight: 700; padding: 0 4px; }
+.pos-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.pos-totals { margin: 0; display: grid; gap: 4px; }
+.pos-totals div { display: flex; justify-content: space-between; gap: 12px; }
+.pos-totals dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.pos-total { font-weight: 800; font-size: 1.2rem; border-top: 2px solid var(--ink, #111); padding-top: 4px; }
+.pos-change { font-weight: 800; font-size: 1.3rem; padding: 10px; border: 2px solid var(--ink, #111); margin: 0; }
+.pos-owed { font-size: 1.15rem; margin: 0; }
+.pos-rate { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--rule); }
+.pos-range { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; }
+.pos-scroll { overflow-x: auto; }
+.rc { border: 1px solid var(--rule); background: #fff; color: #111; padding: 14px; display: grid; gap: 10px; }
+.rc header { display: grid; gap: 2px; }
+.rc header strong { font-size: 1.2rem; }
+.rc table { width: 100%; border-collapse: collapse; }
+.rc th, .rc td { text-align: left; padding: 4px 6px 4px 0; border-bottom: 1px solid #ddd; vertical-align: top; }
+.rc th:nth-child(n + 2), .rc td:nth-child(n + 2) { text-align: right; white-space: nowrap; }
+.rc-void { font-weight: 800; border: 2px solid #b00020; color: #b00020; padding: 6px 8px; margin: 0; }
+.rc-foot { margin: 0; white-space: pre-wrap; }
+.rc-list { margin: 0; padding-left: 18px; }
+@media print {
+  /* Only when a receipt or report is on screen: other pages print their own way. */
+  body:has(.rc) * { visibility: hidden; }
+  body:has(.rc) .rc, body:has(.rc) .rc * { visibility: visible; }
+  .rc { position: absolute; left: 0; top: 0; width: 100%; border: 0; }
+  .pos-noprint { display: none !important; }
+}
+
 /* My shelf map (dealer page): worked on a phone at the shelf. */
 .dm .field { min-height: 48px; width: 100%; max-width: 420px; box-sizing: border-box; }
 .dm .panel { display: grid; gap: 8px; }

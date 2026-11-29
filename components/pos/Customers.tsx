@@ -1,0 +1,301 @@
+"use client";
+// Customers: who they are, what they owe, their account terms and tax setup.
+// Anyone at the counter can add a customer and take a payment. Account terms,
+// the limit and the tax setup are a manager's to set.
+import { useState } from "react";
+import { EXEMPT_REASONS, EXEMPT_WORDS, PAY_WORDS, TERMS_CHOICES, money, owedOn, parseMoney, saleNumber, termsText, type Customer, type ExemptReason, type PayKind } from "@/lib/pos";
+import { dayText, type Call, type Me, type PosData } from "./types";
+
+type Draft = {
+  id: string | null; name: string; company: string; phone: string; email: string; address: string; note: string;
+  on_account: boolean; terms: string; limit: string; tax_exempt: boolean; exempt_reason: ExemptReason | ""; exempt_note: string; exempt_on_file: string; active: boolean;
+};
+const draftOf = (c: Customer | null): Draft => ({
+  id: c?.id ?? null, name: c?.name ?? "", company: c?.company ?? "", phone: c?.phone ?? "", email: c?.email ?? "", address: c?.address ?? "", note: c?.note ?? "",
+  on_account: c?.on_account ?? false, terms: c?.terms_days === null || c?.terms_days === undefined ? "" : String(c.terms_days), limit: c?.credit_limit_cents === null || c?.credit_limit_cents === undefined ? "" : (c.credit_limit_cents / 100).toFixed(2),
+  tax_exempt: c?.tax_exempt ?? false, exempt_reason: c?.exempt_reason ?? "", exempt_note: c?.exempt_note ?? "", exempt_on_file: c?.exempt_on_file ?? "", active: c?.active ?? true,
+});
+
+export default function Customers({ pos, me, call, onData, onOpenSale }: { pos: PosData; me: Me; call: Call; onData: (r: Record<string, unknown>) => void; onOpenSale: (id: number) => void }) {
+  const [find, setFind] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [pay, setPay] = useState<{ kind: PayKind; amount: string; ref: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
+
+  const q = find.trim().toLowerCase();
+  const list = pos.customers.filter((c) => !q || `${c.name} ${c.company} ${c.phone}`.toLowerCase().includes(q));
+  const open = pos.customers.find((c) => c.id === openId) ?? null;
+  const invoices = open ? pos.sales.filter((s) => s.customer_id === open.id && owedOn(s) > 0).sort((a, b) => a.id - b.id) : [];
+  const code = (locId: string) => pos.locations.find((l) => l.id === locId)?.code ?? "";
+
+  async function send(body: Record<string, unknown>, done: string) {
+    setBusy(true);
+    const r = await call(body);
+    setBusy(false);
+    if (!r.ok || !r.result) return setNote({ text: r.message ?? "That didn't save. Try again.", bad: true });
+    onData(r.result);
+    setDraft(null);
+    setPay(null);
+    setNote({ text: done, bad: false });
+    if (typeof r.result.customer_id === "string") setOpenId(r.result.customer_id);
+  }
+
+  function save() {
+    if (!draft) return;
+    const base = { name: draft.name, company: draft.company, phone: draft.phone, email: draft.email, address: draft.address, note: draft.note };
+    const limit = draft.limit.trim() === "" ? null : parseMoney(draft.limit);
+    if (me.manager && limit === null && draft.limit.trim() !== "") return setNote({ text: "The limit must be a dollar amount, or blank for no limit.", bad: true });
+    const customer = me.manager
+      ? { ...base, on_account: draft.on_account, terms_days: draft.terms === "" ? null : Number(draft.terms), credit_limit_cents: limit, tax_exempt: draft.tax_exempt, exempt_reason: draft.exempt_reason, exempt_note: draft.exempt_note, exempt_on_file: draft.exempt_on_file || null, active: draft.active }
+      : base;
+    void send({ action: "pos.customer.save", id: draft.id, customer }, `${draft.name.trim()} is saved.`);
+  }
+
+  if (draft)
+    return (
+      <form
+        className="pos-step"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <h3>{draft.id ? "Change this customer" : "Add a customer"}</h3>
+        <label>
+          Name
+          <input className="field" value={draft.name} maxLength={120} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        </label>
+        <label>
+          Farm or business name (optional)
+          <input className="field" value={draft.company} maxLength={120} onChange={(e) => setDraft({ ...draft, company: e.target.value })} />
+        </label>
+        <label>
+          Phone (optional)
+          <input className="field" inputMode="tel" value={draft.phone} maxLength={40} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} />
+        </label>
+        <label>
+          Email (optional)
+          <input className="field" inputMode="email" value={draft.email} maxLength={160} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
+        </label>
+        <label>
+          Mailing address for invoices (optional)
+          <input className="field" value={draft.address} maxLength={240} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
+        </label>
+        {me.manager ? (
+          <>
+            <fieldset className="pos-pay">
+              <legend>Account</legend>
+              <label className="pos-check">
+                <input type="checkbox" checked={draft.on_account} onChange={(e) => setDraft({ ...draft, on_account: e.target.checked })} />
+                <span>This customer can buy now and pay later</span>
+              </label>
+              {draft.on_account && (
+                <>
+                  <label>
+                    Days to pay
+                    <select className="field" value={draft.terms} onChange={(e) => setDraft({ ...draft, terms: e.target.value })}>
+                      <option value="">The shop&apos;s usual ({termsText(pos.settings.terms_days)})</option>
+                      {TERMS_CHOICES.map((d) => (
+                        <option key={d} value={d}>
+                          {termsText(d)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Most they can owe at once, in dollars (blank for no limit)
+                    <input className="field" inputMode="decimal" value={draft.limit} onChange={(e) => setDraft({ ...draft, limit: e.target.value })} />
+                  </label>
+                </>
+              )}
+            </fieldset>
+            <fieldset className="pos-pay">
+              <legend>Sales tax</legend>
+              <label className="pos-check">
+                <input type="checkbox" checked={draft.tax_exempt} onChange={(e) => setDraft({ ...draft, tax_exempt: e.target.checked })} />
+                <span>Start this customer&apos;s sales with no sales tax</span>
+              </label>
+              {draft.tax_exempt && (
+                <>
+                  <label>
+                    Why
+                    <select className="field" value={draft.exempt_reason} onChange={(e) => setDraft({ ...draft, exempt_reason: e.target.value as ExemptReason | "" })}>
+                      <option value="">Pick one</option>
+                      {EXEMPT_REASONS.map((r) => (
+                        <option key={r} value={r}>
+                          {EXEMPT_WORDS[r]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    What the certificate covers, or its number
+                    <input className="field" value={draft.exempt_note} maxLength={200} onChange={(e) => setDraft({ ...draft, exempt_note: e.target.value })} />
+                  </label>
+                  <label>
+                    Day you got the certificate
+                    <input className="field" type="date" value={draft.exempt_on_file} onChange={(e) => setDraft({ ...draft, exempt_on_file: e.target.value })} />
+                  </label>
+                  <p className="hint">Keep the signed certificate in your own files. The person at the counter can still turn tax on or off for one sale.</p>
+                </>
+              )}
+            </fieldset>
+            {draft.id && (
+              <label className="pos-check">
+                <input type="checkbox" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} />
+                <span>Show this customer at the counter</span>
+              </label>
+            )}
+          </>
+        ) : (
+          <p className="hint">A manager sets up pay-later accounts and sales tax for a customer.</p>
+        )}
+        {note?.bad && (
+          <p className="err" role="alert">
+            {note.text}
+          </p>
+        )}
+        <div className="inline">
+          <button type="submit" className="btn pos-main" disabled={busy}>
+            Save customer
+          </button>
+          <button type="button" className="btn ghost" onClick={() => { setDraft(null); setNote(null); }}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+
+  if (open)
+    return (
+      <div className="pos-step">
+        <div className="home-row">
+          <h3>{open.name}</h3>
+          <button type="button" className="btn ghost" onClick={() => { setOpenId(null); setPay(null); setNote(null); }}>
+            Back to customers
+          </button>
+        </div>
+        <p className="hint">
+          {[open.company, open.phone, open.email, open.address].filter(Boolean).join(" · ") || "No contact details yet."}
+        </p>
+        <p>
+          {open.on_account ? `Pay-later account: ${termsText(open.terms_days ?? pos.settings.terms_days)}${open.credit_limit_cents === null ? ", no limit" : `, up to ${money(open.credit_limit_cents)}`}.` : "No pay-later account."}{" "}
+          {open.tax_exempt && open.exempt_reason ? `Sales start with no sales tax: ${EXEMPT_WORDS[open.exempt_reason]}.` : ""}
+        </p>
+        {note && (
+          <p className={note.bad ? "err" : "po-saved"} role={note.bad ? "alert" : "status"}>
+            {note.text}
+          </p>
+        )}
+        <p className="pos-owed">
+          Owes now: <strong>{money(open.owed_cents)}</strong>
+        </p>
+        {invoices.length > 0 && (
+          <ul className="pos-list">
+            {invoices.map((s) => (
+              <li key={s.id}>
+                <button type="button" className="btn ghost" onClick={() => onOpenSale(s.id)}>
+                  <span>
+                    Invoice {saleNumber(code(s.location_id), s.id)} · {dayText(s.sold_on)}
+                  </span>
+                  <span className={s.due_on && s.due_on < pos.today ? "err" : "hint"}>
+                    {money(owedOn(s))} owed{s.due_on ? ` · ${s.due_on < pos.today ? "was due" : "due"} ${dayText(s.due_on)}` : ""}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {open.owed_cents > 0 && !pay && (
+          <button type="button" className="btn pos-main" onClick={() => setPay({ kind: pos.settings.pay_kinds[0], amount: (open.owed_cents / 100).toFixed(2), ref: "" })}>
+            Take a payment
+          </button>
+        )}
+        {pay && (
+          <fieldset className="pos-pay">
+            <legend>Payment on account</legend>
+            <div className="pos-kinds" role="group" aria-label="Kind of payment">
+              {pos.settings.pay_kinds.map((k) => (
+                <button key={k} type="button" className={pay.kind === k ? "btn" : "btn ghost"} aria-pressed={pay.kind === k} onClick={() => setPay({ ...pay, kind: k })}>
+                  {PAY_WORDS[k]}
+                </button>
+              ))}
+            </div>
+            <label>
+              Amount
+              <input className="field" inputMode="decimal" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} />
+            </label>
+            {pay.kind !== "cash" && (
+              <label>
+                {pay.kind === "check" ? "Check number" : "Note or slip number (optional)"}
+                <input className="field" value={pay.ref} maxLength={60} onChange={(e) => setPay({ ...pay, ref: e.target.value })} />
+              </label>
+            )}
+            <p className="hint">It pays the oldest invoice first.</p>
+            <div className="inline">
+              <button
+                type="button"
+                className="btn pos-main"
+                disabled={busy}
+                onClick={() => {
+                  const cents = parseMoney(pay.amount);
+                  if (!cents) return setNote({ text: "Enter how much was paid.", bad: true });
+                  void send({ action: "pos.pay", customer_id: open.id, kind: pay.kind, amount_cents: cents, ref: pay.ref }, `Took ${money(cents)} from ${open.name}.`);
+                }}
+              >
+                Save payment
+              </button>
+              <button type="button" className="btn ghost" onClick={() => setPay(null)}>
+                Cancel
+              </button>
+            </div>
+          </fieldset>
+        )}
+        <button type="button" className="btn ghost" onClick={() => { setDraft(draftOf(open)); setNote(null); }}>
+          Change this customer
+        </button>
+      </div>
+    );
+
+  return (
+    <div className="pos-step">
+      <div className="home-row">
+        <h3>Customers</h3>
+        <button type="button" className="btn" onClick={() => { setDraft(draftOf(null)); setNote(null); }}>
+          Add a customer
+        </button>
+      </div>
+      {note && (
+        <p className={note.bad ? "err" : "po-saved"} role={note.bad ? "alert" : "status"}>
+          {note.text}
+        </p>
+      )}
+      {pos.customers.length > 6 && (
+        <label>
+          Find a customer
+          <input className="field" value={find} onChange={(e) => setFind(e.target.value)} />
+        </label>
+      )}
+      {list.length === 0 ? (
+        <p className="empty">{pos.customers.length ? "No customer matches that." : "No customers yet. Add one to keep an account or a tax setup for them."}</p>
+      ) : (
+        <ul className="pos-list">
+          {list.map((c) => (
+            <li key={c.id}>
+              <button type="button" className="btn ghost" onClick={() => { setOpenId(c.id); setNote(null); }}>
+                <span>
+                  {c.name}
+                  {c.company ? ` · ${c.company}` : ""}
+                  {c.active ? "" : " (hidden)"}
+                </span>
+                <span className="hint">{c.owed_cents ? `Owes ${money(c.owed_cents)}` : c.on_account ? "Pay-later account, nothing owed" : "Pays at the counter"}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,255 @@
+// The dealer counter's server side: load, ring up, take a payment, void,
+// customers, settings, tax rates and the report. Every action is tied to the
+// signed-in dealer: nothing here reads or writes another dealer's records.
+//
+// Works before supabase/add-pos.sql has run: the counter then says it isn't
+// switched on, and nothing else on the dealer page changes.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { DealerSession } from "./dealer-session";
+import {
+  EXEMPT_REASONS, NO_RATE, PAY_KINDS, POS_NOT_SET_UP, aging, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
+  saleError, saleNumber, settingsProblem, totals, addDays, type Customer, type ExemptReason, type PayKind, type Payment, type PosSettings, type Sale, type TaxRate,
+} from "./pos";
+import { getConfig, json, setConfig } from "./server";
+
+type Payload = Record<string, unknown>;
+type Loc = { id: string; name: string; code: string; active: boolean };
+export type PosHelpers = {
+  /** Writes one line on the dealer's activity record. */
+  log: (action: string, extra: { location_id?: string; detail?: Record<string, unknown> }) => Promise<void>;
+  /** The dealer's shelf stock, for the page to refresh after a sale. */
+  stock: () => Promise<unknown>;
+};
+
+const bad = (message: string, status = 400) => json({ ok: false, message }, status);
+const str = (v: unknown, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const isId = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+const missing = (e: { code?: string; message?: string } | null) => !!e && (e.code === "42P01" || e.code === "PGRST205" || e.code === "PGRST202" || /does not exist|schema cache/i.test(e.message ?? ""));
+
+/** How far back the page's own list of sales goes. Open invoices are always loaded, however old. */
+const RECENT_DAYS = 45;
+const CAP = 5000;
+
+export type PosData = {
+  ready: boolean;
+  settings: PosSettings;
+  today: string;
+  locations: Array<{ id: string; name: string; code: string }>;
+  rates: TaxRate[];
+  customers: Customer[];
+  /** Newest first: the last weeks, plus every sale still owed on. */
+  sales: Sale[];
+};
+
+async function myShops(db: SupabaseClient, s: DealerSession): Promise<Loc[]> {
+  const lo = await db.from("fittings_locations").select("id, name, code, active").eq("dealer_id", s.dealer.id).eq("kind", "store");
+  return ((lo.data ?? []) as Array<{ id: string; name: string; code: string | null; active?: boolean }>).map((l) => ({ id: l.id, name: l.name, code: l.code ?? "", active: l.active !== false })).filter((l) => l.active);
+}
+
+/** This dealer's sales with their payments: the recent ones and every one a customer is on. */
+async function loadSales(db: SupabaseClient, dealerId: string, sinceDay: string | null): Promise<{ sales: Sale[]; error: boolean; missing: boolean }> {
+  const all = () => db.from("fittings_pos_sales").select("*").eq("dealer_id", dealerId).order("id", { ascending: false }).limit(CAP);
+  // With a start day: the recent sales, plus every sale a customer is on (it may still be owed).
+  const [sr, cr] = await Promise.all([sinceDay ? all().gte("sold_on", sinceDay) : all(), sinceDay ? all().not("customer_id", "is", null) : Promise.resolve({ data: [], error: null })]);
+  const err = sr.error ?? cr.error;
+  if (err) return { sales: [], error: true, missing: missing(err) };
+  const seen = new Set<number>();
+  const rows = [...((sr.data ?? []) as Payload[]), ...((cr.data ?? []) as Payload[])].filter((r) => !seen.has(Number(r.id)) && seen.add(Number(r.id))).sort((x, y) => Number(y.id) - Number(x.id));
+  const ids = rows.map((r) => Number(r.id));
+  const pays: Payload[] = [];
+  for (let i = 0; i < ids.length; i += 300) {
+    const pr = await db.from("fittings_pos_payments").select("*").eq("dealer_id", dealerId).in("sale_id", ids.slice(i, i + 300)).order("id").limit(50000);
+    if (pr.error) return { sales: [], error: true, missing: missing(pr.error) };
+    pays.push(...((pr.data ?? []) as Payload[]));
+  }
+  return { sales: rows.map((r) => readSale(r, pays)), error: false, missing: false };
+}
+
+async function loadPos(db: SupabaseClient, s: DealerSession): Promise<PosData> {
+  const settings = readSettings(await getConfig(db, posKey(s.dealer.id)));
+  const today = dayIn(settings.time_zone, new Date());
+  const shops = await myShops(db, s);
+  const off: PosData = { ready: false, settings, today, locations: shops, rates: [], customers: [], sales: [] };
+  const [got, cu, tr] = await Promise.all([
+    loadSales(db, s.dealer.id, addDays(today, -RECENT_DAYS)),
+    db.from("fittings_pos_customers").select("*").eq("dealer_id", s.dealer.id).order("name").limit(CAP),
+    shops.length ? db.from("fittings_tax_rates").select("*").in("location_id", shops.map((l) => l.id)).order("id").limit(CAP) : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (got.error || cu.error || tr.error) return off;
+  const owed = new Map<string, number>();
+  for (const x of got.sales) if (x.customer_id) owed.set(x.customer_id, (owed.get(x.customer_id) ?? 0) + owedOn(x));
+  return {
+    ready: true,
+    settings,
+    today,
+    locations: shops,
+    rates: readRates(tr.data),
+    customers: ((cu.data ?? []) as Payload[]).map((c) => readCustomer(c, owed.get(String(c.id)) ?? 0)),
+    // The page lists recent sales and open invoices; old paid ones stay in the report.
+    sales: got.sales.filter((x) => x.sold_on >= addDays(today, -RECENT_DAYS) || owedOn(x) > 0),
+  };
+}
+
+export async function runPos(db: SupabaseClient, s: DealerSession, action: string, a: Payload, h: PosHelpers): Promise<Response> {
+  const manager = s.user.role === "manager";
+  const who = s.user.name || s.user.email;
+  const fresh = async () => ({ pos: await loadPos(db, s) });
+
+  if (action === "pos.load") {
+    const pos = await loadPos(db, s);
+    return json({ ok: true, result: { pos, stock: pos.ready ? await h.stock() : null } });
+  }
+
+  // Everything below writes, or reads money: the tables must be there.
+  const probe = await db.from("fittings_pos_sales").select("id").limit(1);
+  if (probe.error) return bad(missing(probe.error) ? POS_NOT_SET_UP : "The counter could not be loaded. Try again.", missing(probe.error) ? 503 : 500);
+  const settings = readSettings(await getConfig(db, posKey(s.dealer.id)));
+  const today = dayIn(settings.time_zone, new Date());
+  const shops = await myShops(db, s);
+
+  if (action === "pos.sale") {
+    const shop = shops.find((l) => l.id === a.location_id);
+    if (!shop) return bad("That isn't one of your shops.", 403);
+    const raw = Array.isArray(a.lines) ? (a.lines as Payload[]) : [];
+    if (!raw.length) return bad("Add at least one part.");
+    if (raw.length > 100) return bad("Ring up to 100 lines on one sale.");
+    const ids = [...new Set(raw.map((l) => str(l?.product_id, 80)))];
+    const pr = await db.from("fittings_products").select("id, name, price_cents").in("id", ids);
+    if (pr.error) return bad("The catalog could not be read. Try again.");
+    const priced = new Map(((pr.data ?? []) as Array<{ id: string; name: string; price_cents: number | null }>).map((p) => [p.id, p]));
+    const lines: Array<{ product_id: string; qty: number; price_cents: number }> = [];
+    const changed: Array<{ name: string; from: number; to: number }> = [];
+    for (const l of raw) {
+      const p = priced.get(str(l?.product_id, 80));
+      if (!p) return bad("One of those parts isn't in the catalog. Email Backroad Iron to add it.");
+      const qty = typeof l.qty === "number" && Number.isInteger(l.qty) ? l.qty : 0;
+      if (qty < 1 || qty > 10000) return bad(`Enter how many of ${p.name}.`);
+      const list = typeof p.price_cents === "number" ? p.price_cents : null;
+      const asked = typeof l.price_cents === "number" && Number.isInteger(l.price_cents) && l.price_cents >= 0 ? l.price_cents : null;
+      // The price is the catalog's. Only a manager can ring a different one.
+      if (asked !== null && asked !== list) {
+        if (!manager) return bad("Only a manager can change a price.", 403);
+        changed.push({ name: p.name, from: list ?? 0, to: asked });
+      }
+      const price = asked ?? list;
+      if (price === null) return bad(`${p.name} has no price yet. A manager can ring it with a price.`);
+      lines.push({ product_id: p.id, qty, price_cents: price });
+    }
+    let customer: Customer | null = null;
+    if (a.customer_id) {
+      if (!isId(a.customer_id)) return bad("That customer isn't on your list any more.");
+      const cr = await db.from("fittings_pos_customers").select("*").eq("id", a.customer_id).eq("dealer_id", s.dealer.id).maybeSingle();
+      if (cr.error || !cr.data || cr.data.active === false) return bad("That customer isn't on your list any more.");
+      const ow = await db.rpc("fittings_pos_owed", { p_customer: a.customer_id });
+      customer = readCustomer(cr.data as Payload, typeof ow.data === "number" ? ow.data : 0);
+    }
+    const taxed = a.taxed === true;
+    const reason = EXEMPT_REASONS.includes(a.exempt_reason as ExemptReason) ? (a.exempt_reason as ExemptReason) : "";
+    const exemptNote = str(a.exempt_note, 200);
+    if (!taxed && !reason) return bad("Pick why there is no sales tax on this sale.");
+    if (!taxed && reason === "other" && !exemptNote) return bad("Say why there is no sales tax in a few words.");
+    let rate: number | null = null;
+    if (taxed) {
+      const tr = await db.from("fittings_tax_rates").select("*").eq("location_id", shop.id).limit(CAP);
+      rate = rateOn(readRates(tr.data), shop.id, today)?.rate ?? null;
+      if (rate === null) return bad(NO_RATE, 409);
+    }
+    const sum = totals(lines, taxed, rate);
+    const payments: Payment[] = (Array.isArray(a.payments) ? (a.payments as Payload[]) : []).map((p) => ({ kind: p?.kind as PayKind, amount_cents: typeof p?.amount_cents === "number" ? p.amount_cents : 0, ref: str(p?.ref, 60) }));
+    const problem = paymentProblem(payments, sum.total_cents, settings, customer);
+    if (problem) return bad(problem);
+    // The page showed a total; if the price list or rate moved under it, say so instead of charging a surprise.
+    if (typeof a.expect_total_cents === "number" && a.expect_total_cents !== sum.total_cents) return bad("A price or the tax rate changed while you were ringing this up. Check the total and try again.", 409);
+
+    const r = await db.rpc("fittings_pos_sale", {
+      p_dealer: s.dealer.id, p_location: shop.id, p_lines: lines, p_customer: customer?.id ?? null, p_taxed: taxed, p_exempt_reason: reason, p_exempt_note: exemptNote,
+      p_payments: payments, p_terms_default: settings.terms_days, p_day: today, p_by: s.user.id, p_by_name: who, p_note: str(a.note, 200),
+    });
+    if (r.error) return bad(saleError(r.error.message), 409);
+    const out = r.data as { id: number; total_cents: number; tax_cents: number; paid_cents: number; owed_cents: number };
+    await h.log("pos_sale", { location_id: shop.id, detail: { sale_id: out.id, number: saleNumber(shop.code, out.id), total_cents: out.total_cents, tax_cents: out.tax_cents, owed_cents: out.owed_cents, taxed, exempt_reason: reason, customer: customer?.name ?? "", price_changes: changed.slice(0, 20) } });
+    return json({ ok: true, result: { sale_id: out.id, ...(await fresh()), stock: await h.stock() } });
+  }
+
+  if (action === "pos.pay") {
+    if (!isId(a.customer_id)) return bad("Pick the customer.");
+    const kind = a.kind as PayKind;
+    if (!PAY_KINDS.includes(kind) || !settings.pay_kinds.includes(kind)) return bad("This counter doesn't take that kind of payment.");
+    const amount = typeof a.amount_cents === "number" && Number.isInteger(a.amount_cents) ? a.amount_cents : 0;
+    if (amount < 1) return bad("Enter how much was paid.");
+    const r = await db.rpc("fittings_pos_pay", { p_dealer: s.dealer.id, p_customer: a.customer_id, p_kind: kind, p_amount: amount, p_ref: str(a.ref, 60), p_by: s.user.id, p_by_name: who });
+    if (r.error) return bad(saleError(r.error.message), 409);
+    const cr = await db.from("fittings_pos_customers").select("name").eq("id", a.customer_id).maybeSingle();
+    await h.log("pos_payment", { detail: { customer: (cr.data as { name?: string } | null)?.name ?? "", kind, amount_cents: amount, invoices: Array.isArray(r.data) ? r.data.length : 0 } });
+    return json({ ok: true, result: { applied: r.data, ...(await fresh()) } });
+  }
+
+  if (action === "pos.void") {
+    if (!manager) return bad("Only a manager can void a sale.", 403);
+    const id = typeof a.sale_id === "number" && Number.isInteger(a.sale_id) ? a.sale_id : 0;
+    const reason = str(a.reason, 200);
+    if (reason.length < 3) return bad("Say why this sale is being voided.");
+    const sr = await db.from("fittings_pos_sales").select("id, location_id, total_cents").eq("id", id).eq("dealer_id", s.dealer.id).maybeSingle();
+    if (sr.error || !sr.data) return bad("That sale isn't one of yours.", 404);
+    const sold = sr.data as { location_id: string; total_cents: number };
+    const r = await db.rpc("fittings_pos_void", { p_dealer: s.dealer.id, p_sale: id, p_reason: reason, p_by: s.user.id, p_by_name: who });
+    if (r.error) return bad(saleError(r.error.message), 409);
+    const shop = shops.find((l) => l.id === sold.location_id);
+    await h.log("pos_void", { location_id: sold.location_id, detail: { sale_id: id, number: saleNumber(shop?.code ?? "", id), total_cents: sold.total_cents, reason } });
+    return json({ ok: true, result: { ...(await fresh()), stock: await h.stock() } });
+  }
+
+  if (action === "pos.customer.save") {
+    const made = customerRow((a.customer ?? {}) as Payload, manager);
+    if (!made.ok) return bad(made.message, /Only a manager/.test(made.message) ? 403 : 400);
+    if (a.id) {
+      if (!isId(a.id)) return bad("That customer isn't on your list any more.");
+      const w = await db.from("fittings_pos_customers").update({ ...made.row, updated_at: new Date().toISOString() }).eq("id", a.id).eq("dealer_id", s.dealer.id).select("id");
+      if (w.error) return bad("That didn't save. Try again.");
+      if (!w.data?.length) return bad("That customer isn't on your list any more.", 404);
+      await h.log("pos_customer", { detail: { customer: made.row.name, new: false, account: manager ? made.row.on_account === true : undefined, no_tax: manager ? made.row.tax_exempt === true : undefined } });
+      return json({ ok: true, result: { customer_id: a.id, ...(await fresh()) } });
+    }
+    const w = await db.from("fittings_pos_customers").insert({ ...made.row, dealer_id: s.dealer.id }).select("id").maybeSingle();
+    if (w.error || !w.data) return bad("That didn't save. Try again.");
+    await h.log("pos_customer", { detail: { customer: made.row.name, new: true, account: manager ? made.row.on_account === true : undefined, no_tax: manager ? made.row.tax_exempt === true : undefined } });
+    return json({ ok: true, result: { customer_id: (w.data as { id: string }).id, ...(await fresh()) } });
+  }
+
+  if (action === "pos.settings.save") {
+    if (!manager) return bad("Only a manager can change the counter's settings.", 403);
+    const input = (a.settings ?? {}) as Payload;
+    const problem = settingsProblem(input);
+    if (problem) return bad(problem);
+    const next = readSettings({ ...settings, ...input });
+    await setConfig(db, posKey(s.dealer.id), next);
+    await h.log("pos_settings", { detail: { tax_default_on: next.tax_default_on, pay_kinds: next.pay_kinds, allow_account: next.allow_account, terms_days: next.terms_days } });
+    return json({ ok: true, result: await fresh() });
+  }
+
+  if (action === "pos.rate.save") {
+    if (!manager) return bad("Only a manager can set the sales tax rate.", 403);
+    const shop = shops.find((l) => l.id === a.location_id);
+    if (!shop) return bad("That isn't one of your shops.", 403);
+    const rate = parseRate(str(a.rate_percent, 12));
+    if (rate === null) return bad("Enter the rate as a percent, like 7.25.");
+    if (!okDay(a.effective_from)) return bad("Pick the day the rate starts.");
+    const source = str(a.source, 200);
+    if (source.length < 3) return bad("Say where the rate came from, like the state's rate finder and the date you looked.");
+    const w = await db.from("fittings_tax_rates").insert({ location_id: shop.id, rate, effective_from: a.effective_from, source, entered_by: who });
+    if (w.error) return bad("That didn't save. Try again.");
+    await h.log("pos_rate", { location_id: shop.id, detail: { rate, effective_from: a.effective_from, source } });
+    return json({ ok: true, result: await fresh() });
+  }
+
+  if (action === "pos.report") {
+    if (!okDay(a.from) || !okDay(a.to) || a.from > a.to) return bad("Pick the days to report on.");
+    if (a.to > addDays(a.from, 366)) return bad("Report on up to a year at a time.");
+    // Every sale: money taken in these days can belong to an older invoice.
+    const got = await loadSales(db, s.dealer.id, null);
+    if (got.error) return bad("The report could not be loaded. Try again.");
+    return json({ ok: true, result: { report: report(got.sales, a.from, a.to, settings.time_zone), owing: aging(got.sales, today), today } });
+  }
+
+  return bad("Unknown action.");
+}
