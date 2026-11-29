@@ -361,7 +361,11 @@ export default function DealerStock({
                     {p.name}
                   </span>
                   <span className="hint">
-                    {have === undefined ? "Not on your shelf yet" : `On your shelf: ${have}`}
+                    {stock.short?.[p.id]?.[loc]
+                      ? `On your shelf: ${(have ?? 0) - stock.short[p.id][loc]}. Sold past the count: a manager must set the true count${manager ? " (see Home)" : ""}`
+                      : have === undefined
+                        ? "Not on your shelf yet"
+                        : `On your shelf: ${have}`}
                     {p.price_cents ? ` · ${money(p.price_cents)}` : " · no price yet"}
                   </span>
                 </div>

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PortalData } from "@/app/api/dealer/route";
 import { POS_NOT_SET_UP, money, owedOn, saleNumber } from "@/lib/pos";
 import Customers from "./pos/Customers";
+import Oversells from "./pos/Oversells";
 import Receipt from "./pos/Receipt";
 import Reports from "./pos/Reports";
 import Sale from "./pos/Sale";
@@ -60,6 +61,7 @@ export default function DealerPos({ data, call }: { data: PortalData; call: Call
           </button>
         ))}
       </nav>
+      {!shown && screen === "sale" && <Oversells oversells={pos.oversells} locations={pos.locations} manager={me.manager} call={call} onData={take} />}
       {shown ? (
         <Receipt
           sale={shown}

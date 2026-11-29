@@ -7,7 +7,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DealerSession } from "./dealer-session";
 import {
-  EXEMPT_REASONS, NO_RATE, PAY_KINDS, POS_NOT_SET_UP, aging, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
+  EXEMPT_REASONS, NO_RATE, OVERSELL_NOT_SET_UP, PAY_KINDS, POS_NOT_SET_UP, aging, readOversell, type Oversell, type ShelfCount, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
   saleError, saleNumber, settingsProblem, totals, addDays, type Customer, type ExemptReason, type PayKind, type Payment, type PosSettings, type Sale, type TaxRate,
 } from "./pos";
 import { getConfig, json, setConfig } from "./server";
@@ -39,7 +39,22 @@ export type PosData = {
   customers: Customer[];
   /** Newest first: the last weeks, plus every sale still owed on. */
   sales: Sale[];
+  /** Parts sold past their shelf count, waiting for a manager to set the true count. */
+  oversells: Oversell[];
+  /** True once supabase/add-pos-oversell.sql has run. */
+  oversell_ready: boolean;
 };
+
+/** Parts sold past their shelf count at this dealer's shops and not yet settled, oldest first. */
+export async function pendingOversells(db: SupabaseClient, dealerId: string): Promise<{ ready: boolean; rows: Oversell[] }> {
+  const r = await db.from("fittings_pos_oversells").select("*").eq("dealer_id", dealerId).is("settled_at", null).order("id").limit(2000);
+  if (r.error) return { ready: false, rows: [] };
+  const rows = (r.data ?? []) as Payload[];
+  const ids = [...new Set(rows.map((x) => String(x.product_id)))];
+  const pr = ids.length ? await db.from("fittings_products").select("id, name, part_number").in("id", ids) : { data: [] };
+  const named = new Map(((pr.data ?? []) as Array<{ id: string; name: string; part_number: string | null }>).map((p) => [p.id, p]));
+  return { ready: true, rows: rows.map((x) => readOversell(x, named.get(String(x.product_id)))) };
+}
 
 async function myShops(db: SupabaseClient, s: DealerSession): Promise<Loc[]> {
   const lo = await db.from("fittings_locations").select("id, name, code, active").eq("dealer_id", s.dealer.id).eq("kind", "store");
@@ -69,8 +84,9 @@ async function loadPos(db: SupabaseClient, s: DealerSession): Promise<PosData> {
   const settings = readSettings(await getConfig(db, posKey(s.dealer.id)));
   const today = dayIn(settings.time_zone, new Date());
   const shops = await myShops(db, s);
-  const off: PosData = { ready: false, settings, today, locations: shops, rates: [], customers: [], sales: [] };
-  const [got, cu, tr] = await Promise.all([
+  const off: PosData = { ready: false, settings, today, locations: shops, rates: [], customers: [], sales: [], oversells: [], oversell_ready: false };
+  const [over, got, cu, tr] = await Promise.all([
+    pendingOversells(db, s.dealer.id),
     loadSales(db, s.dealer.id, addDays(today, -RECENT_DAYS)),
     db.from("fittings_pos_customers").select("*").eq("dealer_id", s.dealer.id).order("name").limit(CAP),
     shops.length ? db.from("fittings_tax_rates").select("*").in("location_id", shops.map((l) => l.id)).order("id").limit(CAP) : Promise.resolve({ data: [], error: null }),
@@ -87,6 +103,8 @@ async function loadPos(db: SupabaseClient, s: DealerSession): Promise<PosData> {
     customers: ((cu.data ?? []) as Payload[]).map((c) => readCustomer(c, owed.get(String(c.id)) ?? 0)),
     // The page lists recent sales and open invoices; old paid ones stay in the report.
     sales: got.sales.filter((x) => x.sold_on >= addDays(today, -RECENT_DAYS) || owedOn(x) > 0),
+    oversells: over.rows,
+    oversell_ready: over.ready,
   };
 }
 
@@ -161,12 +179,21 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     // The page showed a total; if the price list or rate moved under it, say so instead of charging a surprise.
     if (typeof a.expect_total_cents === "number" && a.expect_total_cents !== sum.total_cents) return bad("A price or the tax rate changed while you were ringing this up. Check the total and try again.", 409);
 
+    // The seller's own shelf counts, for parts being sold past their count. Sent
+    // only when there are some, so the sale works before add-pos-oversell.sql has run.
+    const counts: ShelfCount[] = (Array.isArray(a.oversold) ? (a.oversold as Payload[]) : [])
+      .map((o) => ({ product_id: str(o?.product_id, 80), counted: typeof o?.counted === "number" && Number.isInteger(o.counted) ? o.counted : -1 }))
+      .filter((o) => o.counted >= 0 && lines.some((l) => l.product_id === o.product_id));
     const r = await db.rpc("fittings_pos_sale", {
       p_dealer: s.dealer.id, p_location: shop.id, p_lines: lines, p_customer: customer?.id ?? null, p_taxed: taxed, p_exempt_reason: reason, p_exempt_note: exemptNote,
       p_payments: payments, p_terms_default: settings.terms_days, p_day: today, p_by: s.user.id, p_by_name: who, p_note: str(a.note, 200),
+      ...(counts.length ? { p_oversold: counts } : {}),
     });
-    if (r.error) return bad(saleError(r.error.message), 409);
-    const out = r.data as { id: number; total_cents: number; tax_cents: number; paid_cents: number; owed_cents: number };
+    if (r.error) return bad(counts.length && missing(r.error) ? OVERSELL_NOT_SET_UP : saleError(r.error.message), 409);
+    const out = r.data as { id: number; total_cents: number; tax_cents: number; paid_cents: number; owed_cents: number; oversold?: Array<{ product_id: string; system_qty: number; sold_qty: number; counted_qty: number }> };
+    // Each part sold past its count is its own line on the record, for the manager.
+    for (const o of out.oversold ?? [])
+      await h.log("pos_oversell", { location_id: shop.id, detail: { sale_id: out.id, number: saleNumber(shop.code, out.id), product_id: o.product_id, name: priced.get(o.product_id)?.name ?? o.product_id, system_qty: o.system_qty, sold_qty: o.sold_qty, counted_qty: o.counted_qty } });
     await h.log("pos_sale", { location_id: shop.id, detail: { sale_id: out.id, number: saleNumber(shop.code, out.id), total_cents: out.total_cents, tax_cents: out.tax_cents, owed_cents: out.owed_cents, taxed, exempt_reason: reason, customer: customer?.name ?? "", price_changes: changed.slice(0, 20) } });
     return json({ ok: true, result: { sale_id: out.id, ...(await fresh()), stock: await h.stock() } });
   }
@@ -196,6 +223,21 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     if (r.error) return bad(saleError(r.error.message), 409);
     const shop = shops.find((l) => l.id === sold.location_id);
     await h.log("pos_void", { location_id: sold.location_id, detail: { sale_id: id, number: saleNumber(shop?.code ?? "", id), total_cents: sold.total_cents, reason } });
+    return json({ ok: true, result: { ...(await fresh()), stock: await h.stock() } });
+  }
+
+  if (action === "pos.oversell.settle") {
+    if (!manager) return bad("Only a manager can set the count for a part sold past its shelf count.", 403);
+    const id = typeof a.id === "number" && Number.isInteger(a.id) ? a.id : 0;
+    const qty = typeof a.qty === "number" && Number.isInteger(a.qty) ? a.qty : -1;
+    if (qty < 0 || qty > 1_000_000) return bad("Enter the true count as a whole number, zero or more.");
+    const or = await db.from("fittings_pos_oversells").select("*").eq("id", id).eq("dealer_id", s.dealer.id).maybeSingle();
+    if (or.error || !or.data) return bad("That isn't one of yours.", 404);
+    const was = readOversell(or.data as Payload);
+    const r = await db.rpc("fittings_pos_oversell_settle", { p_dealer: s.dealer.id, p_id: id, p_qty: qty, p_note: str(a.note, 200), p_by_name: who });
+    if (r.error) return bad(saleError(r.error.message), 409);
+    const pr = await db.from("fittings_products").select("name").eq("id", was.product_id).maybeSingle();
+    await h.log("pos_oversell_settled", { location_id: was.location_id, detail: { product_id: was.product_id, name: (pr.data as { name?: string } | null)?.name ?? was.product_id, qty, system_qty: was.system_qty, sold_qty: was.sold_qty, counted_qty: was.counted_qty, sold_by: was.sold_by_name, note: str(a.note, 200) } });
     return json({ ok: true, result: { ...(await fresh()), stock: await h.stock() } });
   }
 

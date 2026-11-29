@@ -140,6 +140,10 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       const tax = d.taxed === false ? ", no sales tax" : "";
       return `${who} rang up counter sale ${String(d.number ?? "")}${d.customer ? ` to ${String(d.customer)}` : ""}${total}${owed}${tax}`;
     }
+    case "pos_oversell":
+      return `${who} sold ${String(d.sold_qty ?? "")} of ${String(d.name ?? "a part")} past the shelf count on sale ${String(d.number ?? "")}: the count said ${String(d.system_qty ?? "")}, ${who} counted ${String(d.counted_qty ?? "")} on the shelf. A manager needs to set the true count`;
+    case "pos_oversell_settled":
+      return `${who} set the count of ${String(d.name ?? "a part")} to ${String(d.qty ?? "")} after it was sold past the shelf count${d.sold_by ? ` by ${String(d.sold_by)}` : ""}${d.note ? `: ${String(d.note)}` : ""}`;
     case "pos_payment":
       return `${who} took $${(Number(d.amount_cents ?? 0) / 100).toFixed(2)} on account from ${String(d.customer || "a customer")}`;
     case "pos_void":

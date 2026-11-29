@@ -7,7 +7,8 @@ import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "
 import { okEmail } from "@/lib/operations";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
 import { ELSEWHERE } from "@/lib/putaway";
-import { runPos } from "@/lib/pos-server";
+import { pendingOversells, runPos } from "@/lib/pos-server";
+import type { Oversell } from "@/lib/pos";
 import { binFinder } from "@/lib/bins";
 import { loadPlacements, putInBin } from "@/lib/bins-server";
 import { askProblem, askable, readCheck, returnCheckProblem, type ReturnCheck } from "@/lib/return-checks";
@@ -78,6 +79,8 @@ export type PortalStock = {
   /** part → location → count, for this dealer's locations only. */
   onhand: Record<string, Record<string, number>>;
   low: LowLine[];
+  /** part → location → how many were sold past the shelf count and not yet settled: the page shows the count that far below zero. */
+  short?: Record<string, Record<string, number>>;
 };
 
 /** A label price offered to the dealer; the token buys it. */
@@ -108,6 +111,8 @@ export type PortalData = {
   returns: Array<ReturnCheck & { order_number: number | null }>;
   /** True once supabase/add-return-checks.sql has run: a dealer can start a return for parts brought back to it. */
   returns_ready: boolean;
+  /** Parts sold past their shelf count at the counter, waiting for a manager to set the true count. */
+  oversells: Oversell[];
   /** PIN switching on a shared scanner (supabase/add-dealer-pins.sql): who can take over, and when an idle scanner asks. */
   pins: { ready: boolean; idle_minutes: number; people: Person[] };
 };
@@ -177,6 +182,7 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
     pull_ready: false,
     returns,
     returns_ready: !rc.error,
+    oversells: (await pendingOversells(db, s.dealer.id)).rows,
     pins,
   };
   if (!mine.length) return base;
@@ -385,7 +391,12 @@ async function loadStock(db: SupabaseClient, s: DealerSession): Promise<PortalSt
     row[m.location_id as string] = (row[m.location_id as string] ?? 0) - (m.delta as number);
   }
   const low = runningLow(products, onhand, sold, locs, Number((st.data as { low_stock?: number } | null)?.low_stock ?? 2));
-  return { products, onhand, low };
+  const short: Record<string, Record<string, number>> = {};
+  for (const o of (await pendingOversells(db, s.dealer.id)).rows) {
+    const row = (short[o.product_id] ??= {});
+    row[o.location_id] = (row[o.location_id] ?? 0) + (o.sold_qty - o.system_qty);
+  }
+  return { products, onhand, low, short };
 }
 
 /** Running low at this dealer's locations, without loading the whole catalog: only the parts on its shelves or sold there. */

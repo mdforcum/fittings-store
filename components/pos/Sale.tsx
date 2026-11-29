@@ -4,7 +4,7 @@
 // come from the server; this screen only shows what the server will charge.
 import { useMemo, useState } from "react";
 import {
-  EXEMPT_REASONS, EXEMPT_WORDS, NO_RATE, PAY_WORDS, addDays, changeDue, money, parseMoney, paymentProblem, rateOn, rateText, termsText, totals, type ExemptReason, type PayKind, type Payment,
+  EXEMPT_REASONS, EXEMPT_WORDS, NO_RATE, PAY_WORDS, WAITING_ON_COUNT, addDays, changeDue, money, parseMoney, paymentProblem, rateOn, rateText, shelfProblem, shortAt, termsText, totals, type ExemptReason, type PayKind, type Payment,
 } from "@/lib/pos";
 import { dayText, type Call, type Me, type PortalStock, type PosData } from "./types";
 
@@ -22,12 +22,18 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
   const [paying, setPaying] = useState(false);
   const [pays, setPays] = useState<PayRow[]>([]);
   const [given, setGiven] = useState("");
+  // The seller's own shelf count, for a part being sold past its count.
+  const [counted, setCounted] = useState<Record<string, string>>({});
   const [adding, setAdding] = useState<{ name: string; phone: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
   const byId = useMemo(() => new Map(stock.products.map((p) => [p.id, p])), [stock]);
-  const onShelf = (id: string) => stock.onhand[id]?.[loc] ?? 0;
+  const have = (id: string) => stock.onhand[id]?.[loc] ?? 0;
+  const waiting = (id: string) => shortAt(pos.oversells, id, loc) > 0;
+  /** What the page shows: below zero while a part sold past its count waits on a manager. */
+  const onShelf = (id: string) => have(id) - shortAt(pos.oversells, id, loc);
+  const counts = Object.entries(counted).filter(([, v]) => /^\d{1,7}$/.test(v)).map(([product_id, v]) => ({ product_id, counted: Number(v) }));
   const customers = pos.customers.filter((c) => c.active);
   const customer = customers.find((c) => c.id === customerId) ?? null;
   const rate = rateOn(pos.rates, loc, pos.today);
@@ -85,6 +91,9 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
     if (taxed && !rate) return setNote(NO_RATE);
     if (!taxed && !reason) return setNote("Pick why there is no sales tax on this sale.");
     if (!taxed && reason === "other" && !why.trim()) return setNote("Say why there is no sales tax in a few words.");
+    // Selling past the count is on once supabase/add-pos-oversell.sql has run; before that the server refuses it.
+    const shelf = !pos.oversell_ready ? null : shelfProblem(lines.map((l) => ({ product_id: l.product_id, name: byId.get(l.product_id)?.name ?? "that part", qty: l.qty, have: have(l.product_id), waiting: waiting(l.product_id) })), counts);
+    if (shelf) return setNote(shelf);
     setNote(null);
     setPays([{ kind: pos.settings.pay_kinds[0], amount: (sum.total_cents / 100).toFixed(2), ref: "" }]);
     setGiven("");
@@ -106,6 +115,7 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
       exempt_reason: taxed ? "" : reason,
       exempt_note: taxed ? "" : why.trim(),
       payments: payments.filter((p) => p.amount_cents > 0),
+      oversold: !pos.oversell_ready ? [] : counts.filter((c) => lines.some((l) => l.product_id === c.product_id && l.qty > have(c.product_id))),
       expect_total_cents: sum.total_cents,
     });
     setBusy(false);
@@ -271,7 +281,20 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
                     {p?.part_number ? `${p.part_number} · ` : ""}
                     {onShelf(l.product_id)} on shelf
                   </span>
-                  {l.qty > onShelf(l.product_id) && <span className="err">More than the shelf count. Set the count first if that&apos;s wrong.</span>}
+                  {waiting(l.product_id) ? (
+                    <span className="err">{p?.name ?? "This part"} {WAITING_ON_COUNT}</span>
+                  ) : (
+                    l.qty > have(l.product_id) &&
+                    (!pos.oversell_ready ? (
+                      <span className="err">More than the shelf count. Set the count first if that&apos;s wrong.</span>
+                    ) : (
+                      <label className="pos-count">
+                        The count says {have(l.product_id)}. Count the shelf now, before you hand these over. How many are there, counting the ones you are selling?
+                        <input className="field" inputMode="numeric" value={counted[l.product_id] ?? ""} onChange={(e) => setCounted({ ...counted, [l.product_id]: e.target.value.replace(/\D/g, "") })} />
+                        <span className="hint">Your count goes to a manager with your name. The part can&apos;t be sold again until a manager sets the true count.</span>
+                      </label>
+                    ))
+                  )}
                 </div>
                 <div className="pos-qty">
                   <button type="button" className="btn ghost" aria-label={`One fewer ${p?.name ?? ""}`} onClick={() => setQty(l.product_id, l.qty - 1)}>

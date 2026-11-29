@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  NEEDS_ACCOUNT, NO_RATE, POS_DEFAULTS, addDays, aging, agingLabels, changeDue, customerRow, dayIn, money, owedOn, parseMoney, parseRate, paymentProblem, rateComing, rateOn, rateText,
+  NEEDS_ACCOUNT, NO_RATE, POS_DEFAULTS, leftBySellersCount, readOversell, shelfProblem, shortAt, addDays, aging, agingLabels, changeDue, customerRow, dayIn, money, owedOn, parseMoney, parseRate, paymentProblem, rateComing, rateOn, rateText,
   readRates, readSale, readSettings, report, saleError, saleNumber, settingsProblem, termsText, totals, type Sale,
 } from "../lib/pos.ts";
 
@@ -169,4 +169,26 @@ test("the database's refusals are said in plain words", () => {
   assert.equal(saleError("over limit"), "That would put this customer over their account limit.");
   assert.equal(saleError("more than owed"), "That is more than this customer owes.");
   assert.equal(saleError("something odd"), "That didn't save. Try again.");
+});
+
+test("a part sold past its count shows below zero until a manager settles it", () => {
+  const o = readOversell({ id: 4, location_id: "L", product_id: "cap", sale_id: 101, system_qty: 1, sold_qty: 3, counted_qty: 4, sold_by_name: "Kim", created_at: "2026-11-29T16:00:00Z" }, { name: "Cap", part_number: "C-1" });
+  assert.equal(o.name, "Cap");
+  assert.equal(shortAt([o], "cap", "L"), 2, "the count shows 0 - 2");
+  assert.equal(shortAt([o], "cap", "elsewhere"), 0);
+  assert.equal(shortAt([o], "tee", "L"), 0);
+  assert.equal(leftBySellersCount(o), 1, "they counted 4 and sold 3");
+  assert.equal(leftBySellersCount({ ...o, counted_qty: 3 }), 0);
+});
+
+test("selling past the count needs the seller's own shelf count", () => {
+  const line = (qty: number, have: number, waiting = false) => [{ product_id: "cap", name: "Cap", qty, have, waiting }];
+  assert.equal(shelfProblem(line(2, 5), []), null);
+  assert.equal(shelfProblem(line(3, 1), []), "The count says 1 of Cap. Count the shelf and enter what is really there.");
+  assert.equal(shelfProblem(line(3, 1), [{ product_id: "cap", counted: 2 }]), "You are selling 3 of Cap but counted 2. Count the shelf again, counting the ones you are selling.");
+  assert.equal(shelfProblem(line(3, 1), [{ product_id: "cap", counted: 3 }]), null);
+  assert.equal(shelfProblem(line(3, 1), [{ product_id: "tee", counted: 9 }]), "The count says 1 of Cap. Count the shelf and enter what is really there.");
+  assert.match(shelfProblem(line(1, 0, true), [{ product_id: "cap", counted: 9 }]) ?? "", /^Cap was sold past its shelf count and is waiting for a manager/);
+  assert.match(saleError("count pending for cap"), /waiting for a manager to set the true count/);
+  assert.match(saleError("count too low for cap"), /lower than the number you are selling/);
 });

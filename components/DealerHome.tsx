@@ -10,12 +10,13 @@ import { MAX_IDLE_MINUTES } from "@/lib/pins";
 import DealerPassword from "./DealerPassword";
 import DealerPins from "./DealerPins";
 import DealerReturns from "./DealerReturns";
+import Oversells from "./pos/Oversells";
 import DealerTeam from "./DealerTeam";
 import InstallHint from "./InstallHint";
 
 type Reply = { ok: boolean; message?: string; data?: PortalData; result?: Record<string, unknown> };
 type Call = (body: Record<string, unknown>) => Promise<Reply>;
-type View = "open" | "done" | "stock";
+type View = "open" | "done" | "stock" | "counter";
 
 export default function DealerHome({
   data,
@@ -111,6 +112,9 @@ export default function DealerHome({
     ...(data.rules.ready && data.waiting.length
       ? [{ key: "counts", n: data.waiting.length, label: manager ? (data.waiting.length === 1 ? "Count to approve" : "Counts to approve") : data.waiting.length === 1 ? "Count waiting on a manager" : "Counts waiting on a manager", detail: `A change of more than ${data.rules.count_hold_over} needs a manager's OK`, to: "stock" as View, tone: "todo" as const }]
       : []),
+    ...(data.oversells.length
+      ? [{ key: "oversold", n: data.oversells.length, label: data.oversells.length === 1 ? "Part sold past its shelf count" : "Parts sold past their shelf count", detail: manager ? "Count the bin and set the true count. Until then it can't be sold" : "Waiting on a manager to count the bin", to: "counter" as View, tone: "bad" as const }]
+      : []),
     { key: "low", n: low ? running : "…", label: "Running low", detail: "At or under the low-stock number, or under a month left", to: "stock", tone: running ? "todo" : "clear" },
     { key: "out", n: low ? out : "…", label: "Out on your shelf", detail: "Parts you stock or sold that are at zero", to: "stock", tone: out ? "bad" : "clear" },
     { key: "done", n: at ? needs.shipped7 : "…", label: "Shipped in the last 7 days", detail: "Orders you finished", to: "done", tone: "clear" },
@@ -151,6 +155,7 @@ export default function DealerHome({
         </p>
       )}
 
+      <Oversells oversells={data.oversells} locations={data.locations} manager={manager} call={call} onData={() => void reload()} />
       <DealerReturns data={data} call={call} onData={onData} />
 
       {data.rules.ready && data.waiting.length > 0 && (

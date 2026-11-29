@@ -909,6 +909,11 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
 .pos-change { font-weight: 800; font-size: 1.3rem; padding: 10px; border: 2px solid var(--ink, #111); margin: 0; }
 .pos-owed { font-size: 1.15rem; margin: 0; }
 .pos-rate { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--rule); }
+.pos-over { display: grid; gap: 8px; font-size: 18px; }
+.pos-over .field { min-height: 48px; width: 100%; max-width: 420px; box-sizing: border-box; font-size: 18px; }
+.pos-over .pos-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pos-over label { font-weight: 600; }
+.pos-count { border-left: 4px solid #b00020; padding-left: 10px; }
 .pos-range { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; }
 .pos-scroll { overflow-x: auto; }
 .rc { border: 1px solid var(--rule); background: #fff; color: #111; padding: 14px; display: grid; gap: 10px; }

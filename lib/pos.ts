@@ -401,6 +401,59 @@ export function report(sales: Sale[], from: string, to: string, tz: string): Rep
   return r;
 }
 
+// ---- Selling past the shelf count ------------------------------------------------------------
+// The count is sometimes wrong and the part is in the customer's hand. The
+// seller counts the shelf before the sale (counting the ones being sold), the
+// sale goes through, the page shows the count below zero, and the part can't
+// be sold again at that shop until a manager sets the true count.
+export type Oversell = {
+  id: number;
+  location_id: string;
+  product_id: string;
+  name: string;
+  part_number: string;
+  sale_id: number;
+  /** What the count said before the sale. */
+  system_qty: number;
+  sold_qty: number;
+  /** What the seller counted on the shelf before the sale, counting the ones sold. */
+  counted_qty: number;
+  sold_by_name: string;
+  created_at: string;
+};
+
+export function readOversell(r: Record<string, unknown>, product?: { name: string; part_number: string | null }): Oversell {
+  return { id: num(r.id), location_id: txt(r.location_id), product_id: txt(r.product_id), name: product?.name ?? txt(r.product_id), part_number: product?.part_number ?? "", sale_id: num(r.sale_id), system_qty: num(r.system_qty), sold_qty: num(r.sold_qty), counted_qty: num(r.counted_qty), sold_by_name: txt(r.sold_by_name), created_at: txt(r.created_at) };
+}
+
+/** How far below zero the page shows a part at a shop: what was sold beyond the count, not yet settled. */
+export function shortAt(oversells: Oversell[], productId: string, locationId: string): number {
+  return oversells.filter((o) => o.product_id === productId && o.location_id === locationId).reduce((n, o) => n + (o.sold_qty - o.system_qty), 0);
+}
+/** By the seller's count, what should be on the shelf now. A manager checks this and sets the true count. */
+export const leftBySellersCount = (o: Oversell) => Math.max(0, o.counted_qty - o.sold_qty);
+
+export type ShelfCount = { product_id: string; counted: number };
+export const WAITING_ON_COUNT = "was sold past its shelf count and is waiting for a manager to set the true count. It can't be sold again until then.";
+
+/**
+ * What stops these lines from selling, shelf-wise, or null. `have` is the
+ * count on the shelf; `counts` are the seller's own shelf counts for parts
+ * being sold past theirs.
+ */
+export function shelfProblem(lines: Array<{ product_id: string; name: string; qty: number; have: number; waiting: boolean }>, counts: ShelfCount[]): string | null {
+  for (const l of lines) {
+    if (l.waiting) return `${l.name} ${WAITING_ON_COUNT}`;
+    if (l.qty <= l.have) continue;
+    const c = counts.find((x) => x.product_id === l.product_id);
+    if (!c || !Number.isInteger(c.counted) || c.counted < 0) return `The count says ${l.have} of ${l.name}. Count the shelf and enter what is really there.`;
+    if (c.counted < l.qty) return `You are selling ${l.qty} of ${l.name} but counted ${c.counted}. Count the shelf again, counting the ones you are selling.`;
+  }
+  return null;
+}
+
+export const OVERSELL_NOT_SET_UP = "Selling past the shelf count isn't switched on yet. Set the count first, or email Backroad Iron.";
+
 // ---- The database's refusals, in plain words ------------------------------------------------
 export const POS_NOT_SET_UP = "The counter isn't switched on yet. Email Backroad Iron to finish setting it up.";
 export const NO_RATE = "This shop has no sales tax rate yet. A manager sets it under Counter settings.";
@@ -408,6 +461,10 @@ export const NO_RATE = "This shop has no sales tax rate yet. A manager sets it u
 export function saleError(message: string): string {
   const short = /only (\d+) of (\S+) on this shelf/.exec(message);
   if (short) return `Only ${short[1]} of ${short[2]} on this shelf. Set the count first if that's wrong.`;
+  if (/count pending for/.test(message)) return `One of those parts ${WAITING_ON_COUNT}`;
+  if (/count too low for/.test(message)) return "The shelf count you entered is lower than the number you are selling. Count again, counting the ones you are selling.";
+  if (/no such oversell|already settled/.test(message)) return "That count has already been set.";
+  if (/bad count/.test(message)) return "Enter the true count as a whole number, zero or more.";
   if (/no tax rate/.test(message)) return NO_RATE;
   if (/say why no tax/.test(message)) return "Pick why there is no sales tax on this sale.";
   if (/pick a customer for the account|no account/.test(message)) return NEEDS_ACCOUNT;
