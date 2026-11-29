@@ -268,16 +268,28 @@ export type Customer = {
   ok_mail: boolean;
   ok_email: boolean;
   ok_text: boolean;
-  /** They agreed to hear from Backroad Iron and its partners, not only this dealer. */
-  ok_partners: boolean;
+  /** They agreed that this dealer may share their details with Backroad Iron, and to hear from Backroad Iron. Nobody else gets them. */
+  ok_backroad: boolean;
   consent_on: string | null;
   consent_by: string;
   consent_how: string;
 };
 
 /** Saved once supabase/add-pos-customer-records.sql has run; left out before then. */
-export const RECORD_FIELDS = ["street", "city", "state", "zip", "ok_mail", "ok_email", "ok_text", "ok_partners", "consent_on", "consent_by", "consent_how"] as const;
-export const CONSENT_FIELDS = ["ok_mail", "ok_email", "ok_text", "ok_partners"] as const;
+export const RECORD_FIELDS = ["street", "city", "state", "zip", "ok_mail", "ok_email", "ok_text", "ok_backroad", "consent_on", "consent_by", "consent_how"] as const;
+export const CONSENT_FIELDS = ["ok_mail", "ok_email", "ok_text", "ok_backroad"] as const;
+/**
+ * The words the person at the counter is shown for each box. They are saved
+ * with every change, so the record says what was agreed to in the words used
+ * at the time. A lawyer should settle the final wording before it is relied on.
+ */
+export const CONSENT_WORDS: Record<(typeof CONSENT_FIELDS)[number], string> = {
+  ok_mail: "By mail",
+  ok_email: "By email",
+  ok_text: "By text",
+  ok_backroad: "They agreed that we may share their details with Backroad Iron, and that Backroad Iron may contact them the same ways. Their details go to nobody else.",
+};
+export const CONSENT_WORDING = "counter-2026-11";
 
 /** A customer's mailing address on one line: the street, city, state and ZIP, or the older single-line address. */
 export function addressLine(c: Pick<Customer, "street" | "city" | "state" | "zip" | "address">): string {
@@ -310,7 +322,7 @@ export function readCustomer(r: Record<string, unknown>, owed: number): Customer
     ok_mail: r.ok_mail === true,
     ok_email: r.ok_email === true,
     ok_text: r.ok_text === true,
-    ok_partners: r.ok_partners === true,
+    ok_backroad: r.ok_backroad === true,
     consent_on: okDay(r.consent_on) ? r.consent_on : null,
     consent_by: txt(r.consent_by),
     consent_how: txt(r.consent_how),
@@ -339,7 +351,7 @@ export function customerRow(input: Record<string, unknown>, manager: boolean): {
   }
   if (CONSENT_FIELDS.some((f) => input[f] !== undefined)) {
     const asked = Object.fromEntries(CONSENT_FIELDS.map((f) => [f, input[f] === true]));
-    if (asked.ok_partners && !asked.ok_mail && !asked.ok_email && !asked.ok_text) return { ok: false, message: "Tick how they agreed to be contacted: mail, email or text." };
+    if (asked.ok_backroad && !asked.ok_mail && !asked.ok_email && !asked.ok_text) return { ok: false, message: "Tick how they agreed to be contacted: mail, email or text." };
     if (asked.ok_email && !email) return { ok: false, message: "Add their email, or untick email." };
     if (asked.ok_text && !clip(input.phone, 40)) return { ok: false, message: "Add their phone, or untick text." };
     Object.assign(row, asked, { consent_how: clip(input.consent_how, 200) });

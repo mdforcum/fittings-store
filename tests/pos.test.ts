@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  NEEDS_ACCOUNT, NO_RATE, POS_DEFAULTS, addressLine, leftBySellersCount, readOversell, shelfProblem, shortAt, addDays, aging, agingLabels, changeDue, customerRow, dayIn, money, owedOn, parseMoney, parseRate, paymentProblem, rateComing, rateOn, rateText,
+  CONSENT_WORDS, NEEDS_ACCOUNT, NO_RATE, POS_DEFAULTS, addressLine, leftBySellersCount, readOversell, shelfProblem, shortAt, addDays, aging, agingLabels, changeDue, customerRow, dayIn, money, owedOn, parseMoney, parseRate, paymentProblem, rateComing, rateOn, rateText,
   readRates, readSale, readSettings, report, saleError, saleNumber, settingsProblem, termsText, totals, type Sale,
 } from "../lib/pos.ts";
 
@@ -112,15 +112,16 @@ const sale = (id: number, o: Partial<Sale>): Sale => ({
 const pay = (kind: "cash" | "check" | "card" | "other", amount_cents: number, at = "2026-11-29T16:00:00Z", on_account = false) => ({ kind, amount_cents, ref: "", on_account, taken_by_name: "Kim", created_at: at });
 
 test("an address and what the customer agreed to are recorded as said, never assumed", () => {
-  const w = customerRow({ name: "Dale", phone: "217-555-0101", email: "dale@example.com", street: "12 County Road 900", city: "Sullivan", state: "il", zip: "61951", ok_mail: true, ok_email: true, ok_text: false, ok_partners: true, consent_how: "Said yes at the counter" }, false);
+  const w = customerRow({ name: "Dale", phone: "217-555-0101", email: "dale@example.com", street: "12 County Road 900", city: "Sullivan", state: "il", zip: "61951", ok_mail: true, ok_email: true, ok_text: false, ok_backroad: true, consent_how: "Said yes at the counter" }, false);
   assert.ok(w.ok, "a worker records these");
-  assert.deepEqual([w.row.state, w.row.zip, w.row.ok_mail, w.row.ok_email, w.row.ok_text, w.row.ok_partners, w.row.consent_how], ["IL", "61951", true, true, false, true, "Said yes at the counter"]);
+  assert.deepEqual([w.row.state, w.row.zip, w.row.ok_mail, w.row.ok_email, w.row.ok_text, w.row.ok_backroad, w.row.consent_how], ["IL", "61951", true, true, false, true, "Said yes at the counter"]);
   assert.ok(!("ok_mail" in (customerRow({ name: "Dale" }, false) as { row: Record<string, unknown> }).row), "a save that doesn't mention it leaves it alone");
   assert.deepEqual(customerRow({ name: "Dale", state: "Illinois" }, false), { ok: false, message: "Enter the state as two letters, like IL." });
   assert.deepEqual(customerRow({ name: "Dale", zip: "6195" }, false), { ok: false, message: "Enter the ZIP as 5 digits, or 9 with a dash." });
   assert.deepEqual(customerRow({ name: "Dale", ok_email: true }, false), { ok: false, message: "Add their email, or untick email." });
   assert.deepEqual(customerRow({ name: "Dale", ok_text: true }, false), { ok: false, message: "Add their phone, or untick text." });
-  assert.deepEqual(customerRow({ name: "Dale", ok_partners: true }, false), { ok: false, message: "Tick how they agreed to be contacted: mail, email or text." });
+  assert.deepEqual(customerRow({ name: "Dale", ok_backroad: true }, false), { ok: false, message: "Tick how they agreed to be contacted: mail, email or text." });
+  assert.match(CONSENT_WORDS.ok_backroad, /Their details go to nobody else/);
   assert.equal(addressLine({ street: "12 County Road 900", city: "Sullivan", state: "IL", zip: "61951", address: "old" }), "12 County Road 900, Sullivan, IL 61951");
   assert.equal(addressLine({ street: "", city: "", state: "", zip: "", address: "RR 2, Sullivan" }), "RR 2, Sullivan");
 });

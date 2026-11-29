@@ -7,9 +7,12 @@
 --
 -- It also gives a customer a proper mailing address (street, city, state, ZIP)
 -- and records how they agreed to be contacted about offers: by mail, email or
--- text, and whether that covers Backroad Iron and its partners as well as the
--- dealer. Nothing is assumed: every box starts unticked, and a tick is kept
--- with the day, who recorded it and how the customer agreed.
+-- text, and whether they agreed that the dealer may share their details with
+-- Backroad Iron. That is the only sharing there is: a dealer's customers go to
+-- Backroad Iron when the customer agreed, and to nobody else.
+-- Nothing is assumed: every box starts unticked. A tick is kept with the day,
+-- who recorded it and how the customer agreed, and every change (a yes or a
+-- taking back) is written to fittings_pos_consent_log, kept as written.
 --
 -- A dealer sees only its own. Service work orders will hang off the customer
 -- and the machine.
@@ -24,11 +27,30 @@ alter table shop.fittings_pos_customers
   add column if not exists ok_mail boolean not null default false,
   add column if not exists ok_email boolean not null default false,
   add column if not exists ok_text boolean not null default false,
-  -- The customer agreed to hear from Backroad Iron and its partners, not only this dealer.
-  add column if not exists ok_partners boolean not null default false,
+  -- The customer agreed that this dealer may share their details with Backroad Iron, and to hear from Backroad Iron.
+  add column if not exists ok_backroad boolean not null default false,
   add column if not exists consent_on date,
   add column if not exists consent_by text not null default '',
   add column if not exists consent_how text not null default '';
+
+-- Every change to what a customer agreed to: what it was after the change, who recorded it, and how.
+create table if not exists shop.fittings_pos_consent_log (
+  id bigint generated always as identity primary key,
+  dealer_id uuid not null references shop.fittings_dealers(id) on delete restrict,
+  customer_id uuid not null references shop.fittings_pos_customers(id) on delete restrict,
+  ok_mail boolean not null,
+  ok_email boolean not null,
+  ok_text boolean not null,
+  ok_backroad boolean not null,
+  how text not null default '',
+  -- The words the person at the counter was shown when they recorded it.
+  wording text not null default '',
+  by_name text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists fittings_pos_consent_log_customer on shop.fittings_pos_consent_log(customer_id, id desc);
+drop trigger if exists fittings_pos_consent_log_frozen on shop.fittings_pos_consent_log;
+create trigger fittings_pos_consent_log_frozen before update or delete on shop.fittings_pos_consent_log for each row execute function shop.fittings_frozen();
 
 create table if not exists shop.fittings_pos_contacts (
   id uuid primary key default gen_random_uuid(),
@@ -106,6 +128,9 @@ create trigger fittings_pos_customer_notes_dealer before insert on shop.fittings
 alter table shop.fittings_pos_contacts enable row level security;
 alter table shop.fittings_pos_customer_machines enable row level security;
 alter table shop.fittings_pos_customer_notes enable row level security;
+alter table shop.fittings_pos_consent_log enable row level security;
+revoke all on shop.fittings_pos_consent_log from anon, authenticated;
+grant select, insert on shop.fittings_pos_consent_log to service_role;
 revoke all on shop.fittings_pos_contacts, shop.fittings_pos_customer_machines, shop.fittings_pos_customer_notes from anon, authenticated;
 grant select, insert, update on shop.fittings_pos_contacts, shop.fittings_pos_customer_machines to service_role;
 grant select, insert on shop.fittings_pos_customer_notes to service_role;

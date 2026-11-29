@@ -7,7 +7,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DealerSession } from "./dealer-session";
 import {
-  CONSENT_FIELDS, EXEMPT_REASONS, NO_RATE, OVERSELL_NOT_SET_UP, RECORD_FIELDS, PAY_KINDS, POS_NOT_SET_UP, aging, readOversell, type Oversell, type ShelfCount, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
+  CONSENT_FIELDS, CONSENT_WORDING, CONSENT_WORDS, EXEMPT_REASONS, NO_RATE, OVERSELL_NOT_SET_UP, RECORD_FIELDS, PAY_KINDS, POS_NOT_SET_UP, aging, readOversell, type Oversell, type ShelfCount, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
   saleError, saleNumber, settingsProblem, totals, addDays, type Customer, type ExemptReason, type PayKind, type Payment, type PosSettings, type Sale, type TaxRate,
 } from "./pos";
 import { DRAWERS_NOT_SET_UP, MOVE_KINDS, NEEDS_DRAWER, drawerError, readDrawer, type Drawer, type MoveKind } from "./pos-drawers";
@@ -410,6 +410,12 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
       const before = a.id && isId(a.id) ? ((await db.from("fittings_pos_customers").select("*").eq("id", a.id).eq("dealer_id", s.dealer.id).maybeSingle()).data as Payload | null) : null;
       if (CONSENT_FIELDS.some((f) => (before?.[f] === true) !== (made.row[f] === true))) Object.assign(made.row, { consent_on: today, consent_by: who });
     }
+    // Every yes and every taking back is written down, in the words shown at the counter.
+    const logConsent = async (customerId: string) => {
+      if (made.row.consent_on !== today || made.row.consent_by !== who) return;
+      const said = CONSENT_FIELDS.filter((f) => made.row[f] === true).map((f) => CONSENT_WORDS[f]).join(" | ");
+      await db.from("fittings_pos_consent_log").insert({ dealer_id: s.dealer.id, customer_id: customerId, ok_mail: made.row.ok_mail === true, ok_email: made.row.ok_email === true, ok_text: made.row.ok_text === true, ok_backroad: made.row.ok_backroad === true, how: String(made.row.consent_how ?? ""), wording: `${CONSENT_WORDING}: ${said || "nothing agreed"}`.slice(0, 1000), by_name: who });
+    };
     // Before supabase/add-pos-customer-records.sql has run, the address and consent columns aren't there: save the rest.
     const lean = Object.fromEntries(Object.entries(made.row).filter(([k]) => !(RECORD_FIELDS as readonly string[]).includes(k)));
     const noColumn = (e: { code?: string; message?: string } | null) => !!e && (e.code === "PGRST204" || e.code === "42703" || /column .* does not exist|Could not find the .* column/i.test(e.message ?? ""));
@@ -420,12 +426,14 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
       if (noColumn(w.error)) w = await save(lean);
       if (w.error) return bad("That didn't save. Try again.");
       if (!w.data?.length) return bad("That customer isn't on your list any more.", 404);
+      await logConsent(a.id as string);
       await h.log("pos_customer", { detail: { customer: made.row.name, new: false, account: manager ? made.row.on_account === true : undefined, no_tax: manager ? made.row.tax_exempt === true : undefined } });
       return json({ ok: true, result: { customer_id: a.id, ...(await fresh()) } });
     }
     let w = await db.from("fittings_pos_customers").insert({ ...made.row, dealer_id: s.dealer.id }).select("id").maybeSingle();
     if (noColumn(w.error)) w = await db.from("fittings_pos_customers").insert({ ...lean, dealer_id: s.dealer.id }).select("id").maybeSingle();
     if (w.error || !w.data) return bad("That didn't save. Try again.");
+    await logConsent((w.data as { id: string }).id);
     await h.log("pos_customer", { detail: { customer: made.row.name, new: true, account: manager ? made.row.on_account === true : undefined, no_tax: manager ? made.row.tax_exempt === true : undefined } });
     return json({ ok: true, result: { customer_id: (w.data as { id: string }).id, ...(await fresh()) } });
   }

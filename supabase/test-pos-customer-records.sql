@@ -38,9 +38,14 @@ select pg_temp.fails($q$delete from shop.fittings_pos_customer_notes$q$, 'or rem
 update shop.fittings_pos_customer_machines set hours = 1900, hours_on = date '2026-11-29';
 select pg_temp.check((select hours = 1900 from shop.fittings_pos_customer_machines), 'a machine''s hours can be brought up to date');
 
-select pg_temp.check((select not ok_mail and not ok_email and not ok_text and not ok_partners and consent_on is null and street = '' from shop.fittings_pos_customers where id = '00000000-0000-4000-8000-0000000000a1'), 'no customer is assumed to have agreed to be contacted');
+select pg_temp.check((select not ok_mail and not ok_email and not ok_text and not ok_backroad and consent_on is null and street = '' from shop.fittings_pos_customers where id = '00000000-0000-4000-8000-0000000000a1'), 'no customer is assumed to have agreed to be contacted');
 update shop.fittings_pos_customers set street = '12 County Road 900', city = 'Sullivan', state = 'IL', zip = '61951', ok_mail = true, consent_on = date '2026-11-29', consent_by = 'Kim', consent_how = 'Said yes at the counter' where id = '00000000-0000-4000-8000-0000000000a1';
 select pg_temp.check((select ok_mail and not ok_text and consent_by = 'Kim' and zip = '61951' from shop.fittings_pos_customers where id = '00000000-0000-4000-8000-0000000000a1'), 'an address and what the customer agreed to are kept, with who recorded it');
+insert into shop.fittings_pos_consent_log (dealer_id, customer_id, ok_mail, ok_email, ok_text, ok_backroad, how, by_name) values ('00000000-0000-4000-8000-0000000000d1', '00000000-0000-4000-8000-0000000000a1', true, false, false, false, 'Said yes at the counter', 'Kim');
+select pg_temp.fails($q$update shop.fittings_pos_consent_log set ok_backroad = true$q$, 'the record of what a customer agreed to can''t be edited');
+select pg_temp.fails($q$delete from shop.fittings_pos_consent_log$q$, 'or removed');
+select pg_temp.fails($q$delete from shop.fittings_pos_customers where id = '00000000-0000-4000-8000-0000000000a1'$q$, 'a customer with a consent record can''t be erased out from under it');
+select pg_temp.check(not has_table_privilege('anon', 'shop.fittings_pos_consent_log', 'select') and (select relrowsecurity from pg_class where oid = 'shop.fittings_pos_consent_log'::regclass), 'only the server can read the consent record');
 select pg_temp.check((select bool_and(relrowsecurity) from pg_class where oid in ('shop.fittings_pos_contacts'::regclass, 'shop.fittings_pos_customer_machines'::regclass, 'shop.fittings_pos_customer_notes'::regclass))
   and not has_table_privilege('anon', 'shop.fittings_pos_contacts', 'select') and not has_table_privilege('authenticated', 'shop.fittings_pos_customer_machines', 'select'), 'only the server can read or write them');
 do $$ begin raise notice 'all passed'; end $$;

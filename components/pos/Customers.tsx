@@ -3,7 +3,7 @@
 // Anyone at the counter can add a customer and take a payment. Account terms,
 // the limit and the tax setup are a manager's to set.
 import { useState } from "react";
-import { EXEMPT_REASONS, EXEMPT_WORDS, PAY_WORDS, TERMS_CHOICES, addressLine, money, owedOn, parseMoney, saleNumber, termsText, type Customer, type ExemptReason, type PayKind } from "@/lib/pos";
+import { CONSENT_WORDS, EXEMPT_REASONS, EXEMPT_WORDS, PAY_WORDS, TERMS_CHOICES, addressLine, money, owedOn, parseMoney, saleNumber, termsText, type Customer, type ExemptReason, type PayKind } from "@/lib/pos";
 import CustomerRecords from "./CustomerRecords";
 import Statement from "./Statement";
 import { dayText, type Call, type Me, type PosData } from "./types";
@@ -11,13 +11,13 @@ import { dayText, type Call, type Me, type PosData } from "./types";
 type Draft = {
   id: string | null; name: string; company: string; phone: string; email: string; address: string; note: string;
   on_account: boolean; terms: string; limit: string; tax_exempt: boolean; exempt_reason: ExemptReason | ""; exempt_note: string; exempt_on_file: string; active: boolean;
-  street: string; city: string; state: string; zip: string; ok_mail: boolean; ok_email: boolean; ok_text: boolean; ok_partners: boolean; consent_how: string;
+  street: string; city: string; state: string; zip: string; ok_mail: boolean; ok_email: boolean; ok_text: boolean; ok_backroad: boolean; consent_how: string;
 };
 const draftOf = (c: Customer | null): Draft => ({
   id: c?.id ?? null, name: c?.name ?? "", company: c?.company ?? "", phone: c?.phone ?? "", email: c?.email ?? "", address: c?.address ?? "", note: c?.note ?? "",
   on_account: c?.on_account ?? false, terms: c?.terms_days === null || c?.terms_days === undefined ? "" : String(c.terms_days), limit: c?.credit_limit_cents === null || c?.credit_limit_cents === undefined ? "" : (c.credit_limit_cents / 100).toFixed(2),
   tax_exempt: c?.tax_exempt ?? false, exempt_reason: c?.exempt_reason ?? "", exempt_note: c?.exempt_note ?? "", exempt_on_file: c?.exempt_on_file ?? "", active: c?.active ?? true,
-  street: c?.street ?? "", city: c?.city ?? "", state: c?.state ?? "", zip: c?.zip ?? "", ok_mail: c?.ok_mail ?? false, ok_email: c?.ok_email ?? false, ok_text: c?.ok_text ?? false, ok_partners: c?.ok_partners ?? false, consent_how: c?.consent_how ?? "",
+  street: c?.street ?? "", city: c?.city ?? "", state: c?.state ?? "", zip: c?.zip ?? "", ok_mail: c?.ok_mail ?? false, ok_email: c?.ok_email ?? false, ok_text: c?.ok_text ?? false, ok_backroad: c?.ok_backroad ?? false, consent_how: c?.consent_how ?? "",
 });
 
 export default function Customers({ pos, me, dealerName, call, onData, onOpenSale }: { pos: PosData; me: Me; dealerName: string; call: Call; onData: (r: Record<string, unknown>) => void; onOpenSale: (id: number) => void }) {
@@ -50,7 +50,7 @@ export default function Customers({ pos, me, dealerName, call, onData, onOpenSal
 
   function save() {
     if (!draft) return;
-    const base = { name: draft.name, company: draft.company, phone: draft.phone, email: draft.email, address: draft.address, note: draft.note, street: draft.street, city: draft.city, state: draft.state, zip: draft.zip, ok_mail: draft.ok_mail, ok_email: draft.ok_email, ok_text: draft.ok_text, ok_partners: draft.ok_partners, consent_how: draft.consent_how };
+    const base = { name: draft.name, company: draft.company, phone: draft.phone, email: draft.email, address: draft.address, note: draft.note, street: draft.street, city: draft.city, state: draft.state, zip: draft.zip, ok_mail: draft.ok_mail, ok_email: draft.ok_email, ok_text: draft.ok_text, ok_backroad: draft.ok_backroad, consent_how: draft.consent_how };
     const limit = draft.limit.trim() === "" ? null : parseMoney(draft.limit);
     if (me.manager && limit === null && draft.limit.trim() !== "") return setNote({ text: "The limit must be a dollar amount, or blank for no limit.", bad: true });
     const customer = me.manager
@@ -108,7 +108,7 @@ export default function Customers({ pos, me, dealerName, call, onData, onOpenSal
         </fieldset>
         <fieldset className="pos-pay">
           <legend>Offers and news: how they agreed to be contacted</legend>
-          <p className="hint">Ask the customer. Tick only what they said yes to, and leave the rest blank. Their answer is saved with today&apos;s date and your name.</p>
+          <p className="hint">Ask the customer. Tick only what they said yes to, and leave the rest blank. Their answer is saved with today&apos;s date and your name. If they change their mind later, untick it: that is saved too.</p>
           <label className="pos-check">
             <input type="checkbox" checked={draft.ok_mail} onChange={(e) => setDraft({ ...draft, ok_mail: e.target.checked })} />
             <span>By mail</span>
@@ -122,8 +122,8 @@ export default function Customers({ pos, me, dealerName, call, onData, onOpenSal
             <span>By text</span>
           </label>
           <label className="pos-check">
-            <input type="checkbox" checked={draft.ok_partners} onChange={(e) => setDraft({ ...draft, ok_partners: e.target.checked })} />
-            <span>They also agreed to hear from Backroad Iron and its partners</span>
+            <input type="checkbox" checked={draft.ok_backroad} onChange={(e) => setDraft({ ...draft, ok_backroad: e.target.checked })} />
+            <span>{CONSENT_WORDS.ok_backroad}</span>
           </label>
           <label>
             How they agreed (optional), like said yes at the counter
@@ -229,7 +229,7 @@ export default function Customers({ pos, me, dealerName, call, onData, onOpenSal
         </p>
         <p className="hint">
           {open.ok_mail || open.ok_email || open.ok_text
-            ? `Agreed to offers and news by ${[open.ok_mail ? "mail" : "", open.ok_email ? "email" : "", open.ok_text ? "text" : ""].filter(Boolean).join(", ")}${open.ok_partners ? ", from Backroad Iron and its partners too" : ", from this dealer only"}${open.consent_on ? `. Recorded ${dayText(open.consent_on)}${open.consent_by ? ` by ${open.consent_by}` : ""}` : ""}.`
+            ? `Agreed to offers and news by ${[open.ok_mail ? "mail" : "", open.ok_email ? "email" : "", open.ok_text ? "text" : ""].filter(Boolean).join(", ")}${open.ok_backroad ? ". They agreed their details may be shared with Backroad Iron, and nobody else" : ", from this dealer only. Their details are not shared"}${open.consent_on ? `. Recorded ${dayText(open.consent_on)}${open.consent_by ? ` by ${open.consent_by}` : ""}` : ""}.`
             : "Has not agreed to be contacted about offers and news."}
         </p>
         <p>
