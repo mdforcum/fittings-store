@@ -168,6 +168,30 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} ${d.new ? "added" : "changed"} customer ${String(d.customer ?? "")}`;
     case "pos_settings":
       return `${who} changed the counter's settings`;
+    case "equip_added":
+      return `${who} added a unit to equipment: ${String(d.unit ?? "")}${d.stock_number ? ` (${String(d.stock_number)})` : ""}`;
+    case "equip_changed":
+      return `${who} changed the details of ${String(d.unit ?? "a unit")}`;
+    case "equip_price": {
+      const p = (v: unknown) => (v == null ? "call for price" : `$${(Number(v) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
+      return `${who} changed the asking price of ${String(d.unit ?? "a unit")} from ${p(d.was)} to ${p(d.now)}`;
+    }
+    case "equip_shown": {
+      const where = d.dealer_site && d.backroad ? "it now shows on your site and on Backroad Iron" : d.dealer_site ? "it now shows on your site only" : d.backroad ? "it now shows on Backroad Iron only" : "it is no longer shown to the public";
+      return `${who} changed where ${String(d.unit ?? "a unit")} shows: ${where}`;
+    }
+    case "equip_hold":
+      return `${who} put ${String(d.unit ?? "a unit")} on hold for ${String(d.held_for ?? "a customer")}`;
+    case "equip_release":
+      return `${who} took ${String(d.unit ?? "a unit")} off hold`;
+    case "equip_sold":
+      return `${who} marked ${String(d.unit ?? "a unit")} sold${d.customer ? ` to ${String(d.customer)}` : ""}${d.price_cents != null ? ` for $${(Number(d.price_cents) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}` : ""}`;
+    case "equip_unsold":
+      return `${who} put ${String(d.unit ?? "a unit")} back in stock: the sale did not go through`;
+    case "equip_removed":
+      return `${who} removed ${String(d.unit ?? "a unit")} from equipment: ${String(d.why ?? "")}`;
+    case "equip_restored":
+      return `${who} put ${String(d.unit ?? "a unit")} back in stock`;
     case "pos_rate":
       return `${who} set the sales tax rate to ${(Math.round(Number(d.rate ?? 0) * 100000) / 1000).toString()}% from ${String(d.effective_from ?? "")}`;
     case "map_added": {

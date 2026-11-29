@@ -7,6 +7,7 @@ import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "
 import { okEmail } from "@/lib/operations";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
 import { isTestShop } from "@/lib/test-shop";
+import { runEquipment } from "@/lib/equipment-server";
 import { ELSEWHERE } from "@/lib/putaway";
 import { drawersToCheck, pendingOversells, runPos } from "@/lib/pos-server";
 import type { Oversell } from "@/lib/pos";
@@ -767,6 +768,9 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
 
   // The counter: sales, payments, customers, tax and reports (lib/pos-server.ts) ---------
   if (action.startsWith("pos.")) return runPos(db, s, action, a, { log: (act, extra) => logEvent(db, s, act, extra), stock: () => loadStock(db, s) });
+
+  // Equipment inventory: the machines this dealer has for sale (lib/equipment-server.ts) --
+  if (action.startsWith("equip.")) return runEquipment(db, s, action, a, { log: (act, extra) => logEvent(db, s, act, extra) });
 
   // The dealer's own shelf map: the aisles, shelves and bins in its shops ----------------
   if (action === "map.load" || action === "map.save" || action === "map.remove") {

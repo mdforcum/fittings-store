@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Shop from "@/components/Shop";
+import { channelFor, listedUnits } from "@/lib/equipment-public";
 import { getShelves, getShopCatalog } from "@/lib/server";
 import { storeForRequest } from "@/lib/storefront-server";
 
@@ -25,8 +26,9 @@ export default async function Home({ searchParams }: { searchParams: Params }) {
   // one showing the whole network sees everything, as the Backroad Iron store does.
   const ownDealer = storefront && storefront.stock_scope === "own" ? storefront.dealer_id : null;
   const poolDealer = storefront?.dealer_id ?? null;
-  const catalog = await getShopCatalog(ownDealer, poolDealer);
+  const listing = channelFor(storefront);
+  const [catalog, units] = await Promise.all([getShopCatalog(ownDealer, poolDealer), listedUnits(listing.channel, listing.dealerId)]);
   const filterOn = look ? look.location_filter : catalog.settings.location_filter;
   const shelves = filterOn ? await getShelves(ownDealer, poolDealer) : [];
-  return <Shop {...catalog} look={look} shelfStock={shelves} openCart={params.cart === "open"} openItem={one(params.item)} />;
+  return <Shop {...catalog} look={look} shelfStock={shelves} hasEquipment={units.length > 0} openCart={params.cart === "open"} openItem={one(params.item)} />;
 }

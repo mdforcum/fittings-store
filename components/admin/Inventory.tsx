@@ -20,6 +20,7 @@ import DetailsEditor from "./Details";
 import ImportStock from "./ImportStock";
 import PartFinder from "../PartFinder";
 import { EMPTY_INDEX, smartSearch, type LookupBin, type LookupIndex, type PhotoRead } from "@/lib/lookup";
+import { shrinkPhoto } from "@/lib/shrink";
 
 type Props = { data: AdminData; act: Act; say: Say; reload: () => Promise<void> };
 type Filter = "all" | "live" | "out" | "noprice";
@@ -591,23 +592,6 @@ function Row({
   );
 }
 
-/** Shrinks a phone photo to a web-friendly JPEG before upload. */
-async function shrink(file: File): Promise<Blob> {
-  try {
-    const bmp = await createImageBitmap(file);
-    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bmp.width * scale));
-    canvas.height = Math.max(1, Math.round(bmp.height * scale));
-    canvas.getContext("2d")?.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.86));
-    if (blob) return blob;
-  } catch {
-    /* fall back to the original file */
-  }
-  return file;
-}
-
 function ItemEditor({
   product,
   locationId,
@@ -684,7 +668,7 @@ function ItemEditor({
     if (!product || !files?.length) return;
     setUploading(true);
     for (const file of Array.from(files)) {
-      const blob = await shrink(file);
+      const blob = await shrinkPhoto(file);
       const type = ["image/jpeg", "image/png", "image/webp"].includes(blob.type) ? blob.type : "";
       if (!type) {
         say("That photo format isn't supported. Use JPG, PNG or WebP.", true);

@@ -576,6 +576,50 @@ dialog.sheet { margin: 0 0 0 auto; width: min(440px, 100%); max-width: 100%; hei
 .portal .btn, .portal .tab, .portal select, .portal input { min-height: 48px; }
 .po-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px; padding: 18px 0 8px; }
 .po-top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Equipment for sale: the public pages. */
+.eqp { padding-bottom: 48px; font-size: 1.125rem; }
+.eqp > h1 { font: 800 2rem/1.1 var(--display); text-transform: uppercase; letter-spacing: .02em; margin: 18px 0 14px; }
+.eqp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; padding: 0; margin: 0; list-style: none; }
+.eqp-card { display: grid; gap: 4px; padding: 0 0 12px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); text-decoration: none; height: 100%; align-content: start; }
+.eqp-card:hover, .eqp-card:focus-visible { border-color: var(--ink); }
+.eqp-card img, .eqp-card .eqp-nophoto { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--sunken); }
+.eqp-card > span { padding: 0 12px; }
+.eqp-card .eqp-nophoto, .part-photos .eqp-nophoto { display: grid; place-items: center; padding: 0; color: var(--muted); aspect-ratio: 4 / 3; background: var(--sunken); }
+.eqp-name { font-weight: 700; margin-top: 8px; overflow-wrap: anywhere; }
+.eqp-price { font-weight: 700; }
+.eqp-bigprice { font-size: 1.6rem; font-weight: 800; margin: 0; }
+.eqp-hold { display: inline-block; margin-left: 10px; padding: 1px 8px; border: 1px solid var(--hold); background: var(--hold-bg); color: var(--hold); font-size: 1rem; font-weight: 700; vertical-align: middle; }
+.eqp-line { color: var(--muted); font-size: 1rem; }
+.eqp-desc { white-space: pre-wrap; margin: 0; }
+.eqp .part-photos img { width: 100%; height: auto; display: block; }
+.eqp .part-info > .btn { min-height: 48px; }
+/* Equipment: the dealer's units for sale. */
+.eq-list { display: grid; gap: 10px; padding: 0; list-style: none; }
+.eq-card { display: grid; grid-template-columns: 96px 1fr; gap: 10px 12px; align-items: start; padding: 10px; border: 1px solid var(--rule); background: var(--surface); }
+.eq-card .btn { grid-column: 1 / -1; min-height: 48px; }
+.eq-thumb { width: 96px; height: 72px; object-fit: cover; background: var(--rule); display: block; }
+.eq-nophoto { display: grid; place-items: center; text-align: center; font-size: .8rem; color: var(--muted, #555); padding: 4px; box-sizing: border-box; }
+.eq-what { display: grid; gap: 2px; min-width: 0; }
+.eq-what strong { overflow-wrap: anywhere; }
+.eq-tag { display: inline-block; margin-left: 8px; padding: 1px 8px; border: 1px solid var(--hold); background: var(--hold-bg); color: var(--hold); font-weight: 700; font-size: .9rem; }
+.eq-status .eq-tag { margin-left: 0; }
+.eq-tag.in_stock { border-color: var(--ok); background: var(--ok-bg); color: var(--ink); }
+.eq-tag.sold, .eq-tag.removed { border-color: var(--rule); background: var(--surface); color: var(--ink); }
+.eq-shown { font-size: .95rem; }
+.eq-shown.on { font-weight: 700; }
+.eq-unit { display: grid; gap: 10px; }
+.eq-unit .btn { min-height: 48px; justify-self: start; }
+.eq-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.eq-facts dt { font-weight: 600; }
+.eq-facts dd { margin: 0; overflow-wrap: anywhere; }
+.eq-desc { margin: 0; white-space: pre-wrap; }
+.eq-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 0; margin: 0; list-style: none; }
+.eq-photos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: var(--rule); }
+.eq-photo-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.eq-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.eq-switches { display: grid; gap: 2px; }
+.eq-history li { padding: 6px 0; border-bottom: 1px solid var(--rule); }
+@media (min-width: 640px) { .eq-card { grid-template-columns: 96px 1fr auto; } .eq-card .btn { grid-column: auto; align-self: center; } }
 /* A test shop says so on every screen (not printed: a receipt carries the shop name). */
 .po-test { margin: 12px 0 0; padding: 10px 14px; background: var(--hold-bg); color: var(--hold); border: 2px solid var(--hold); font-weight: 700; }
 @media print { .po-test { display: none; } }

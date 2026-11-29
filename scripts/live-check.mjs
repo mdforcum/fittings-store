@@ -1,13 +1,15 @@
 // Signs in to the live site as the test shop and uses the counter the way a
 // dealer would: rings up one part for cash, voids the sale, saves a customer
-// record, and checks what a worker can and can't see.
+// record, runs one practice unit through equipment (photo, hold, sold, back in
+// stock), and checks what a worker can and can't see.
 //
 //   E2E_PASSWORD_FILE=<file> node scripts/live-check.mjs
 //
 // It only ever acts inside a dealer marked as a test shop
 // (supabase/add-test-shops.sql): if the page doesn't say so after sign-in, it
 // stops before touching anything. Each run leaves one voided sale on the test
-// shop's record and puts the part back on its shelf.
+// shop's record and puts the part back on its shelf. The practice unit is the
+// same one every run; a test shop's units never show to the public.
 //
 // Settings (environment):
 //   LIVE_URL             the site to check (default https://shop.backroadiron.com)
@@ -158,6 +160,65 @@ try {
     const record = rec.body?.result?.record;
     check("the customer's record opens with contacts, machines and notes", rec.status === 200 && record?.ready === true && Array.isArray(record?.contacts) && Array.isArray(record?.machines) && Array.isArray(record?.notes), JSON.stringify(rec.body).slice(0, 300));
   }
+  // Equipment: one practice unit, kept from run to run (a unit is never deleted).
+  const eq0 = (await post(M, { action: "equip.load" })).body?.result?.equipment;
+  if (check("equipment is switched on", eq0?.ready === true, JSON.stringify(eq0 ?? {}).slice(0, 200))) {
+    const STOCK = "LIVE-CHECK";
+    const details = { stock_number: STOCK, make: "Practice", model: "Tractor", year: "2000", serial: "LIVECHECK1", hours: String(1000 + (Date.now() % 9000)), condition: "used", description: "Used by the live check. Not a real machine.", location_id: "", price: "12345", show_dealer_site: true, show_backroad: true };
+    let unit = eq0.units.find((x) => x.stock_number === STOCK && x.status !== "removed");
+    if (unit?.status === "sold") await post(M, { action: "equip.unsell", id: unit.id });
+    const saved = await post(M, { action: "equip.save", id: unit?.id ?? null, unit: details });
+    const units = () => saved.body?.result?.equipment?.units ?? [];
+    unit = units().find((x) => x.stock_number === STOCK && x.status !== "removed");
+    check("a unit saves with its price and both switches on", saved.status === 200 && unit?.price_cents === 1234500 && unit?.show_dealer_site === true && unit?.show_backroad === true && String(unit?.hours) === details.hours, JSON.stringify(saved.body).slice(0, 300));
+    if (unit) {
+      if (unit.photos.length === 0) {
+        const up = await M.evaluate(async (id) => {
+          const c = document.createElement("canvas");
+          c.width = 640; c.height = 480;
+          const g = c.getContext("2d");
+          g.fillStyle = "#2b4a5c"; g.fillRect(0, 0, 640, 480);
+          g.fillStyle = "#fff"; g.font = "48px sans-serif"; g.fillText("Live check", 180, 250);
+          const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+          const r = await fetch(`/api/dealer/equipment-photo?id=${id}`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: blob });
+          return { status: r.status, body: await r.json().catch(() => ({})) };
+        }, unit.id);
+        unit = (up.body?.result?.equipment?.units ?? []).find((x) => x.id === unit.id) ?? unit;
+        check("a photo uploads to the unit", up.status === 200 && unit.photos.length === 1, JSON.stringify(up.body).slice(0, 200));
+      }
+      // A test shop's unit must never reach the public, even with both switches on.
+      const pub = await M.evaluate(async (id) => {
+        const list = await fetch("/equipment");
+        const one = await fetch(`/equipment/${id}`);
+        return { list: list.status, has: (await list.text()).includes("LIVE-CHECK"), one: one.status };
+      }, unit.id);
+      check("the public equipment page loads, and a test shop's unit is never on it", pub.list === 200 && pub.has === false && pub.one === 404, JSON.stringify(pub));
+      const held = await post(M, { action: "equip.hold", id: unit.id, held_for: "Live check" });
+      const freed = await post(M, { action: "equip.release", id: unit.id });
+      check("a unit goes on hold and comes off", held.status === 200 && freed.status === 200, `${held.status} ${freed.status}`);
+      if (pat) {
+        const day = new Date().toISOString().slice(0, 10);
+        const sold = await post(M, { action: "equip.sell", id: unit.id, customer_id: pat.id, price: "12000", sold_on: day });
+        const soldUnit = (sold.body?.result?.equipment?.units ?? []).find((x) => x.id === unit.id);
+        const rec = (await post(M, { action: "pos.customer.get", customer_id: pat.id })).body?.result?.record;
+        check("marking it sold puts the machine on the buyer's record", sold.status === 200 && soldUnit?.status === "sold" && soldUnit?.sold_price_cents === 1200000 && (rec?.machines ?? []).some((m) => m.serial === "LIVECHECK1" && m.active), JSON.stringify(sold.body).slice(0, 300));
+        const back = await post(M, { action: "equip.unsell", id: unit.id });
+        const backUnit = (back.body?.result?.equipment?.units ?? []).find((x) => x.id === unit.id);
+        check("a sale that fell through goes back in stock", back.status === 200 && backUnit?.status === "in_stock" && backUnit?.sold_to === null, JSON.stringify(back.body).slice(0, 200));
+      }
+      const hist = (await post(M, { action: "equip.history", id: unit.id })).body?.result?.events ?? [];
+      check("the database wrote the unit's history itself", hist.some((e) => e.kind === "added") && hist.some((e) => e.kind === "status" && e.detail?.now === "sold") && hist.some((e) => e.kind === "status" && e.detail?.was === "sold"), `${hist.length} lines`);
+      await M.goto("about:blank");
+      await M.goto(`${SITE}/dealer#equipment`, { waitUntil: "networkidle2", timeout: 60000 });
+      await waitText(M, "On the lot");
+      const photoOk = await M.evaluate(() => {
+        const i = document.querySelector(".eq-card img");
+        return i ? i.complete && i.naturalWidth > 0 : null;
+      });
+      check("the Equipment tab lists the unit with its photo", (await body(M)).includes("2000 Practice Tractor") && photoOk === true, `photo: ${photoOk}`);
+      await shot(M, "manager-equipment");
+    }
+  }
   await post(M, { action: "logout" });
 
   // ---- Worker, on a phone --------------------------------------------------
@@ -168,6 +229,8 @@ try {
     await openCounter(W);
     const t = await body(W);
     check("a worker sees the counter without its settings", t.includes("New sale") && !t.includes("Counter settings"), t.slice(0, 200));
+    const noShow = await post(W, { action: "equip.show", id: "00000000-0000-0000-0000-000000000000", show_dealer_site: true, show_backroad: true });
+    check("a worker can't reach a unit that isn't theirs", noShow.status === 404 || noShow.status === 403, `${noShow.status}`);
     const refused = await post(W, { action: "pos.void", sale_id: "00000000-0000-0000-0000-000000000000", reason: "Live check" });
     check("a worker can't void a sale", refused.status === 403, `${refused.status}`);
     const wide = await W.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);

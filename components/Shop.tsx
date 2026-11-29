@@ -62,6 +62,8 @@ type Props = {
   look?: StoreLook | null;
   /** Open locations and what is on each shelf, when shoppers may filter by location. */
   shelfStock?: ShelfPlace[];
+  /** True when this store has equipment listed, so the header links to it. */
+  hasEquipment?: boolean;
 };
 
 const GARAGE_KEY = "my-machines";
@@ -79,7 +81,7 @@ function FitPill({ state, label }: { state: FitState; label: string }) {
   return <span className="pill bad">Not listed for your {label}</span>;
 }
 
-export default function Shop({ products: listed, settings: base, ok, openCart, openItem = null, categories = [], xrefs = {}, fits = {}, charges = {}, kits = {}, spots = {}, look = null, shelfStock = [] }: Props) {
+export default function Shop({ products: listed, settings: base, ok, openCart, openItem = null, categories = [], xrefs = {}, fits = {}, charges = {}, kits = {}, spots = {}, look = null, shelfStock = [], hasEquipment = false }: Props) {
   // A storefront shows its own name, contact details and, if it sets them, shipping charges.
   const settings: Settings = look
     ? storeShipping({ ...base, store_name: look.name, tagline: look.tagline || base.tagline, phone: look.phone, email: look.email }, look)
@@ -344,6 +346,7 @@ export default function Shop({ products: listed, settings: base, ok, openCart, o
                 "Pick your machine"
               )}
             </button>
+            {hasEquipment && <Link href={`/equipment${look?.preview ? `?storefront=${look.slug}` : ""}`}>Equipment</Link>}
             {!look && <Link href="/hose">Hose builder</Link>}
             <button type="button" className="cartbtn" onClick={() => setCartOpen(true)}>
               Cart <span className="count">{count}</span>

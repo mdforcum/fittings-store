@@ -206,6 +206,51 @@ location, and every request is made under a sign-in.
 - Each map records who started it and who changed it last, and each photo who
   added it. A map gets 30 photo reads a day.
 
+## Equipment inventory (`supabase/add-equipment.sql`)
+
+The dealer page has an **Equipment** tab: the machines that dealer has for sale.
+Every unit stays in the dealer's own records. Two switches on each unit say
+where the public may see it: **Show on our own site**, **Show on Backroad Iron**,
+both, or neither. A new unit shows nowhere until a manager turns a switch on.
+
+- **What a unit holds.** Make, model, year, serial number, hours, condition (new,
+  used, rebuilt, for parts), the dealer's stock number, which lot it is on, asking
+  price (blank means "Call for price"), a description, and up to 12 photos. The
+  first photo is the main one.
+- **Who can do what.** Anyone signed in can add a unit, fill in what it is, add
+  and remove photos, and put a unit on hold or take it off. A manager sets the
+  price, chooses where it shows, marks it sold, puts it back in stock, and
+  removes it.
+- **Photos.** Shrunk on the phone, then the server takes out the details a camera
+  hides in a JPEG (where it was taken, the phone it came from) before storing it
+  (`lib/photo-clean.ts`). A file that isn't a readable JPEG is refused.
+- **Where a unit stands.** In stock, on hold (with who it is held for), sold
+  (the day, the price, and the buyer if they are on the dealer's customer list),
+  or removed (with the reason). Nothing is ever deleted. Selling to a customer on
+  file adds the machine to that customer's record on the Counter tab. If a sale
+  falls through, a manager puts the unit back in stock and it comes off the
+  buyer's record. Marking a unit sold keeps the record only: it takes no payment
+  and makes no invoice.
+- **The record of changes.** The database itself writes a line every time a unit
+  is added, its price changes, it goes on hold, it is sold or removed, its serial
+  number changes, or a switch is turned. Those lines can't be changed or deleted,
+  and the app can't write them. Each unit shows its own history.
+- **What the public sees** comes only from `fittings_equipment_listed()`: units in
+  stock or on hold whose switch for that place is on. Never a serial number, who
+  a unit is held for, who bought it, or a test shop's unit. A unit on hold still
+  shows, marked "On hold".
+  - `/equipment` and `/equipment/<id>` on a dealer's own store show that dealer's
+    units switched on for its own site. Questions go to the store's own email
+    and phone.
+  - The same pages on the Backroad Iron store show every dealer's units switched
+    on for Backroad Iron, with the dealer's name and town. Questions go to the
+    Backroad Iron store email, with the unit and dealer in the subject.
+  - The store's header links to Equipment once something is listed, and listed
+    units are in the sitemap. A unit's page stops working the moment it is sold,
+    removed or switched off.
+  - Another site (such as backroadiron.com) can read the same listing by calling
+    `fittings_equipment_listed('backroad')` with the public key.
+
 ## Environment variables
 
 The two public values are committed in `.env.production`. The secret values
@@ -369,7 +414,7 @@ database.
 - **Browser tests** (`e2e/`). `e2e/run.mjs` builds the site pointed at
   `e2e/fake.mjs`, a local stand-in for the database, and drives Chrome through
   the back-office header, dealer logins, return checks, counting and the shelf
-  map, and the whole counter. `npm run e2e -- counter` runs one. The stand-in
+  map, the whole counter, and equipment. `npm run e2e -- counter` runs one. The stand-in
   has no database rules of its own (no triggers or unique indexes): those are
   what the database tests are for. The test build replaces `.next`, so build
   again before anything that needs the real one. Screenshots go to `SHOTS_DIR`,
@@ -397,8 +442,10 @@ is real." on every screen, and admin tags it under Locations.
   the password; `--rotate` makes a new one.
 - **Check the live site.** `E2E_PASSWORD_FILE=<password file> npm run live-check`
   signs in as the manager, rings up one part for cash, voids the sale so the shelf
-  ends where it started, saves a customer's address and opens their record, then
-  signs in as the worker on a phone-sized screen. It stops before touching
+  ends where it started, saves a customer's address and opens their record, runs
+  one practice unit through Equipment (photo, hold, sold, back in stock, and a
+  check that it never reaches the public pages), then signs in as the worker on a
+  phone-sized screen. It stops before touching
   anything if the page doesn't say it is a test shop. Each run leaves one voided
   sale on the test shop's record. Run it after every deploy.
 - **Your own login.** Add one for the test shop from admin, under the dealer's
