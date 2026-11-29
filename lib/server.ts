@@ -228,9 +228,17 @@ export async function getShopCatalog(dealerId: string | null = null, poolDealer:
     db.from("fittings_shelf_spots").select("id, parent_id, level, code, label, sort").limit(20000),
   ]);
   const spotRows = sp.error ? [] : ((sp.data ?? []) as Spot[]);
+  // The main store shows Backroad Iron's own bin (kept on the part). A dealer's
+  // storefront shows that dealer's bin, once supabase/add-part-bins.sql has run:
+  // "find it in our shop" means the shop whose store this is, even when the
+  // store also sells from the rest of the network.
+  const binDealer = dealerId ?? poolDealer;
+  const theirBins = binDealer ? await db.rpc("fittings_dealer_bins", { p_dealer: binDealer }) : null;
+  const dealerBin = theirBins && !theirBins.error ? new Map(((theirBins.data ?? []) as Array<{ product_id: string; spot_id: string }>).map((r) => [r.product_id, r.spot_id])) : null;
   const spots: Record<string, FindIt> = {};
   for (const p of base.products) {
-    const where = p.spot_id ? findIt(spotRows, p.spot_id) : null;
+    const at = dealerBin ? dealerBin.get(p.id) : p.spot_id;
+    const where = at ? findIt(spotRows, at) : null;
     if (where) spots[p.id] = where;
   }
   const kits: Record<string, Array<{ product_id: string; qty: number }>> = {};

@@ -1,13 +1,19 @@
-// Back office: the shelf-spot tree (location down to bin) and which spot each
+// Back office: the shelf-spot tree (location down to bin) and which spots each
 // item sits in. Admin only. The storefront reads spots through getShopCatalog.
 //
-// GET                          the tree, and each item's spot
+// Each shop keeps its own bin for an item (supabase/add-part-bins.sql), so an
+// item can be listed more than once: one bin per shop. Until that file has run
+// an item has one bin in all.
+//
+// GET                          the tree, each item's bins, and `per_shop`
 // POST {action:"spot.save"}    add or change a spot {id?, parent_id, level, code, label, sort}
 // POST {action:"spot.delete"}  remove a spot with no spots or items under it {id}
-// POST {action:"spot.assign"}  put an item in a spot, or take it out {product_id, spot_id|null}
+// POST {action:"spot.assign"}  put an item in a spot {product_id, spot_id}, or take it
+//                              out of one {product_id, spot_id: null, from_spot_id}
 import { recorded } from "@/lib/staff-record";
 import { isAdmin, sameOrigin } from "@/lib/auth";
 import { adminDb, json } from "@/lib/server";
+import { loadPlacements, putInBin, takeFromBin } from "@/lib/bins-server";
 import { codeTaken, moveProblem, normCode, normLevel, type Spot } from "@/lib/shelf";
 
 export const dynamic = "force-dynamic";
@@ -20,15 +26,16 @@ const isId = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]{3
 const missing = (e: { code?: string; message?: string } | null) =>
   !!e && (e.code === "42P01" || e.code === "PGRST205" || e.code === "42703" || /does not exist|schema cache/i.test(e.message ?? ""));
 
-async function loadSpots(): Promise<{ spots: Spot[]; placed: Array<{ id: string; spot_id: string }> } | Response> {
+type Loaded = { spots: Spot[]; placed: Array<{ id: string; spot_id: string }>; per_shop: boolean };
+
+async function loadSpots(): Promise<Loaded | Response> {
   const db = adminDb();
-  const [s, p] = await Promise.all([
-    db.from(TABLE).select("id, parent_id, level, code, label, sort").limit(20000),
-    db.from("fittings_products").select("id, spot_id").not("spot_id", "is", null).limit(20000),
-  ]);
-  if (missing(s.error) || missing(p.error)) return bad(SETUP, 503);
-  if (s.error || p.error) throw new Error((s.error ?? p.error)!.message);
-  return { spots: (s.data ?? []) as Spot[], placed: (p.data ?? []) as Array<{ id: string; spot_id: string }> };
+  const [s, p] = await Promise.all([db.from(TABLE).select("id, parent_id, level, code, label, sort").limit(20000), loadPlacements(db)]);
+  if (missing(s.error)) return bad(SETUP, 503);
+  if (s.error) throw new Error(s.error.message);
+  const spots = (s.data ?? []) as Spot[];
+  const known = new Set(spots.map((x) => x.id));
+  return { spots, placed: p.rows.filter((r) => known.has(r.spot_id)).map((r) => ({ id: r.product_id, spot_id: r.spot_id })), per_shop: p.ready };
 }
 
 export async function GET() {
@@ -95,9 +102,17 @@ async function post(req: Request) {
       if (!productId) return bad("Pick an item.");
       const spotId = body.spot_id == null || body.spot_id === "" ? null : body.spot_id;
       if (spotId !== null && (!isId(spotId) || !spots.some((s) => s.id === spotId))) return bad("That spot no longer exists.");
-      const { data, error } = await db.from("fittings_products").update({ spot_id: spotId }).eq("id", productId).select("id");
-      if (error) throw new Error(error.message);
-      if (!data?.length) return bad("That item no longer exists.");
+      if (spotId) {
+        const r = await putInBin(db, productId, spotId);
+        if (!r.ok) return bad(r.message === "That part no longer exists." ? "That item no longer exists." : r.message);
+        return json({ ok: true });
+      }
+      // Taking it out: of the named spot, or of its only one.
+      const its = placed.filter((p) => p.id === productId);
+      const from = isId(body.from_spot_id) ? body.from_spot_id : its.length === 1 ? its[0].spot_id : null;
+      if (!from) return its.length ? bad("Pick the shelf map to take it off.") : json({ ok: true });
+      if (!its.some((p) => p.spot_id === from)) return json({ ok: true });
+      if (!(await takeFromBin(db, productId, from))) return bad("That did not save. Try again.", 500);
       return json({ ok: true });
     }
 

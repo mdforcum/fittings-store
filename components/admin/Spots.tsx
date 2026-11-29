@@ -1,13 +1,14 @@
 "use client";
 // Back office: where parts sit. A tree of shelf spots the shop names and
 // codes for itself (location, building, area, aisle, section, bin, sub-bins),
-// and the spot each item sits in. The part page prints the spot's line and code.
+// and the spots each item sits in: one bin per shop, so each shop finds a part
+// its own way. The part page prints Backroad Iron's own spot.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Product } from "@/lib/catalog";
 import { LEVELS, findIt, nextLevel, normCode, treeRows, type Spot } from "@/lib/shelf";
 import type { Say } from "../Admin";
 
-type State = { spots: Spot[]; placed: Array<{ id: string; spot_id: string }> };
+type State = { spots: Spot[]; placed: Array<{ id: string; spot_id: string }>; per_shop: boolean };
 type Draft = { id: string | null; parent_id: string | null; level: string; code: string; label: string; sort: number };
 
 async function call(body?: Record<string, unknown>): Promise<{ ok: boolean; message?: string } & Partial<State>> {
@@ -26,12 +27,13 @@ export default function Spots({ products, say }: { products: Product[]; say: Say
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [find, setFind] = useState("");
+  const [mapPick, setMapPick] = useState("");
 
   const load = useCallback(async () => {
     const body = await call();
     if (!body.ok) return setError(body.message ?? "Could not load.");
     setError("");
-    setState({ spots: body.spots ?? [], placed: body.placed ?? [] });
+    setState({ spots: body.spots ?? [], placed: body.placed ?? [], per_shop: body.per_shop === true });
   }, []);
 
   useEffect(() => {
@@ -45,7 +47,29 @@ export default function Spots({ products, say }: { products: Product[]; say: Say
     for (const p of state?.placed ?? []) m.set(p.spot_id, (m.get(p.spot_id) ?? 0) + 1);
     return m;
   }, [state]);
-  const spotOf = useMemo(() => new Map((state?.placed ?? []).map((p) => [p.id, p.spot_id])), [state]);
+  // Each top-level spot is one shop's shelf map.
+  const maps = useMemo(() => rows.filter((r) => r.depth === 0), [rows]);
+  const mapOf = useMemo(() => {
+    const m = new Map<string, string>();
+    let top = "";
+    for (const r of rows) {
+      if (r.depth === 0) top = r.spot.id;
+      m.set(r.spot.id, top);
+    }
+    return m;
+  }, [rows]);
+  const perShop = !!state?.per_shop && maps.length > 1;
+  const mapId = maps.some((m) => m.spot.id === mapPick) ? mapPick : (maps[0]?.spot.id ?? "");
+  const codeOf = useMemo(() => new Map(rows.map((r) => [r.spot.id, r.code])), [rows]);
+  /** An item's bins, and the one on the shelf map being worked. */
+  const binsOf = useCallback(
+    (productId: string) => {
+      const all = (state?.placed ?? []).filter((p) => p.id === productId && mapOf.has(p.spot_id)).map((p) => p.spot_id);
+      const here = perShop ? (all.find((id) => mapOf.get(id) === mapId) ?? "") : (all[0] ?? "");
+      return { here, others: all.filter((id) => id !== here) };
+    },
+    [state, mapOf, mapId, perShop],
+  );
 
   async function save() {
     if (!draft) return;
@@ -62,9 +86,9 @@ export default function Spots({ products, say }: { products: Product[]; say: Say
     if (res.ok) await load();
   }
 
-  async function assign(p: Product, spotId: string) {
-    const res = await call({ action: "spot.assign", product_id: p.id, spot_id: spotId || null });
-    say(res.ok ? (spotId ? `${p.name} placed` : `${p.name} taken off the shelf map`) : (res.message ?? "That did not save."), !res.ok);
+  async function assign(p: Product, spotId: string, from: string) {
+    const res = await call({ action: "spot.assign", product_id: p.id, spot_id: spotId || null, from_spot_id: from || null });
+    say(res.ok ? (spotId ? `${p.name} placed` : `${p.name} taken off ${perShop ? "this" : "the"} shelf map`) : (res.message ?? "That did not save."), !res.ok);
     if (res.ok) await load();
   }
 
@@ -179,26 +203,45 @@ export default function Spots({ products, say }: { products: Product[]; say: Say
 
       <div className="panel">
         <h2>Place an item</h2>
+        {perShop && (
+          <>
+            <p className="hint">Each shop has its own bin for an item. Pick the shop&apos;s shelf map first, then the bin.</p>
+            <label htmlFor="sp-map">Shelf map</label>
+            <select id="sp-map" className="field" value={mapId} onChange={(e) => setMapPick(e.target.value)}>
+              {maps.map((m) => (
+                <option key={m.spot.id} value={m.spot.id}>
+                  {m.spot.label || `${m.spot.level} ${m.spot.code}`}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <label htmlFor="sp-find">Find an item by name or part number</label>
         <input id="sp-find" className="field" value={find} onChange={(e) => setFind(e.target.value)} placeholder="e.g. 6-6 JIC or 1845C" />
         {q && shown.length === 0 && <p className="hint">No items match.</p>}
         <ul className="hs-list">
-          {shown.map((p) => (
-            <li key={p.id} className="hs-item">
-              <label htmlFor={`sp-${p.id}`}>
-                {p.name}
-                {p.part_number ? ` · ${p.part_number}` : ""}
-              </label>
-              <select id={`sp-${p.id}`} className="field" value={spotOf.get(p.id) ?? ""} onChange={(e) => void assign(p, e.target.value)}>
-                <option value="">Not placed</option>
-                {rows.map((r) => (
-                  <option key={r.spot.id} value={r.spot.id}>
-                    {r.code} · {r.line}
-                  </option>
-                ))}
-              </select>
-            </li>
-          ))}
+          {shown.map((p) => {
+            const its = binsOf(p.id);
+            return (
+              <li key={p.id} className="hs-item">
+                <label htmlFor={`sp-${p.id}`}>
+                  {p.name}
+                  {p.part_number ? ` · ${p.part_number}` : ""}
+                </label>
+                <select id={`sp-${p.id}`} className="field" value={its.here} onChange={(e) => void assign(p, e.target.value, its.here)}>
+                  <option value="">{perShop ? "Not placed on this shelf map" : "Not placed"}</option>
+                  {rows
+                    .filter((r) => !perShop || mapOf.get(r.spot.id) === mapId)
+                    .map((r) => (
+                      <option key={r.spot.id} value={r.spot.id}>
+                        {r.code} · {r.line}
+                      </option>
+                    ))}
+                </select>
+                {perShop && its.others.length > 0 && <p className="hint">Also kept at: {its.others.map((id) => codeOf.get(id) ?? "").join(", ")}</p>}
+              </li>
+            );
+          })}
         </ul>
       </div>
     </div>

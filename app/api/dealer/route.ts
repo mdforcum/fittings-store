@@ -7,6 +7,8 @@ import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "
 import { okEmail } from "@/lib/operations";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
 import { ELSEWHERE } from "@/lib/putaway";
+import { binFinder } from "@/lib/bins";
+import { loadPlacements, putInBin } from "@/lib/bins-server";
 import { askProblem, askable, readCheck, returnCheckProblem, type ReturnCheck } from "@/lib/return-checks";
 import { OWNERS_ONLY, ownerProblem, ownersReady, readTeam, teamProblem, type TeamChange, type TeamPerson } from "@/lib/team";
 import type { ShipFrom } from "@/lib/admin-types";
@@ -202,15 +204,15 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
   const allParts = [...new Set((al.data ?? []).map((a) => a.product_id as string))].slice(0, 1000);
   const [pm, ps, sp] = await Promise.all([
     db.from("fittings_pull_marks").select("order_id, location_id, product_id, picked_qty, picked_name").in("order_id", ids.slice(0, 1000)).in("location_id", mine),
-    allParts.length ? db.from("fittings_products").select("id, spot_id").in("id", allParts) : Promise.resolve({ data: [], error: null }),
+    loadPlacements(db, allParts),
     db.from("fittings_shelf_spots").select("id, parent_id, level, code, label, sort").limit(20000),
   ]);
   const pullReady = !pm.error;
   const markOf = new Map(((pm.error ? [] : (pm.data ?? [])) as Array<Record<string, unknown>>).map((m) => [`${m.order_id}:${m.location_id}:${m.product_id}`, m]));
   const spots = (sp.error ? [] : (sp.data ?? [])) as Spot[];
-  const spotOf = new Map(((ps.error ? [] : (ps.data ?? [])) as Array<{ id: string; spot_id: string | null }>).map((p) => [p.id, p.spot_id]));
-  const binOf = new Map<string, PullLine["bin"]>();
-  for (const id of allParts) binOf.set(id, findIt(spots, spotOf.get(id)));
+  // Each shop has its own bin for a part: a line shows the bin at the shop filling it.
+  const binAt = binFinder(ps.rows);
+  const binOf = (productId: string, locationId: string): PullLine["bin"] => findIt(spots, binAt(productId, locationId));
   // Saved shipping details for the parts on these orders (blank when a part has none).
   const partIds = [...new Set((al.data ?? []).map((a) => a.product_id as string))];
   const pd = partIds.length ? await db.from("fittings_products").select("id, weight_oz, length_in, width_in, height_in").in("id", partIds.slice(0, 1000)) : { data: [], error: null };
@@ -256,7 +258,7 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
               picked: Math.min(Math.max(0, Number(mark?.picked_qty ?? 0)), a.qty as number),
               picked_name: String(mark?.picked_name ?? ""),
               location_id: a.location_id as string,
-              bin: binOf.get(a.product_id as string) ?? null,
+              bin: binOf(a.product_id as string, a.location_id as string),
             };
           }),
       ),
@@ -693,9 +695,10 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
   if (action === "count.load") {
     const mine = (await myLocations(db, s)).filter((l) => l.active).map((l) => l.id);
     if (!mine.length) return json({ ok: true, result: { bins: [], days: readCountDays(null), tracked: false } });
-    const [sp, pr, oh, ev, days] = await Promise.all([
+    const [sp, pr, placed, oh, ev, days] = await Promise.all([
       db.from("fittings_shelf_spots").select("*").limit(20000),
-      db.from("fittings_products").select("id, name, part_number, spot_id").limit(20000),
+      db.from("fittings_products").select("id, name, part_number").limit(20000),
+      loadPlacements(db),
       db.from("fittings_onhand").select("product_id, location_id").in("location_id", mine).limit(50000),
       db.from("fittings_dealer_events").select("created_at, user_name, detail").eq("dealer_id", s.dealer.id).eq("action", "bin_counted").order("id", { ascending: false }).limit(5000),
       getConfig<unknown>(db, countDaysKey(s.dealer.id)).catch(() => null),
@@ -703,9 +706,10 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     if (sp.error || pr.error) return bad("The shelf map could not be loaded. Try again.");
     const bins = countBins(
       (sp.data ?? []) as Array<Spot & { location_id?: string | null }>,
-      (pr.data ?? []) as Array<{ id: string; name: string; part_number: string | null; spot_id: string | null }>,
+      (pr.data ?? []) as Array<{ id: string; name: string; part_number: string | null }>,
       (oh.error ? [] : (oh.data ?? [])) as Array<{ product_id: string; location_id: string }>,
       mine,
+      placed.rows,
     );
     const seen = ev.error ? bins : withLastCounts(bins, (ev.data ?? []) as Array<{ created_at: string; user_name: string; detail: Record<string, unknown> | null }>);
     return json({ ok: true, result: { bins: seen satisfies CountBin[], days: readCountDays(days), tracked: !ev.error } });
@@ -715,23 +719,30 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
     const productId = str(a.product_id, 80);
     if (!productId || !isId(a.bin_id)) return bad("Pick the part and the bin.");
     const mine = (await myLocations(db, s)).filter((l) => l.active).map((l) => l.id);
-    const [sp, pr] = await Promise.all([db.from("fittings_shelf_spots").select("*").limit(20000), db.from("fittings_products").select("id, name, part_number, spot_id").eq("id", productId).maybeSingle()]);
+    const [sp, pr, placed] = await Promise.all([
+      db.from("fittings_shelf_spots").select("*").limit(20000),
+      db.from("fittings_products").select("id, name, part_number").eq("id", productId).maybeSingle(),
+      loadPlacements(db, [productId]),
+    ]);
     if (sp.error || pr.error) return bad("The shelf map could not be loaded. Try again.");
     if (!pr.data) return bad("That part could not be found.", 404);
     const spots = (sp.data ?? []) as Array<Spot & { location_id?: string | null }>;
     const shop = (spotId: string) => (spotPath(spots, spotId)[0] as (Spot & { location_id?: string | null }) | undefined)?.location_id ?? null;
     const path = spotPath(spots, a.bin_id);
     if (!path.length || !mine.includes(shop(a.bin_id) ?? "")) return bad("That bin isn't on your shelf map.", 403);
-    const p = pr.data as { id: string; name: string; part_number: string | null; spot_id: string | null };
-    // One part has one bin for now. A part binned at someone else's shop stays there.
-    const wasPath = p.spot_id ? spotPath(spots, p.spot_id) : [];
-    if (wasPath.length && !mine.includes(shop(p.spot_id as string) ?? "")) return bad(ELSEWHERE, 409);
+    const p = pr.data as { id: string; name: string; part_number: string | null };
+    const here = shop(a.bin_id);
+    // Each shop keeps its own bin for a part (supabase/add-part-bins.sql). Until
+    // that has run a part has one bin in all, and one at another shop stays there.
+    if (!placed.ready && placed.rows.some((r) => !mine.includes(r.location_id ?? ""))) return bad(ELSEWHERE, 409);
+    const before = (placed.ready ? placed.rows.find((r) => r.location_id === here) : placed.rows[0])?.spot_id ?? null;
     const bin = spotCode(path);
+    const wasPath = before ? spotPath(spots, before) : [];
     const was = wasPath.length ? spotCode(wasPath) : null;
-    if (p.spot_id !== a.bin_id) {
-      const r = await db.from("fittings_products").update({ spot_id: a.bin_id }).eq("id", productId);
-      if (r.error) return bad("That didn't save. Try again.");
-      await logEvent(db, s, "put_away", { location_id: shop(a.bin_id) ?? undefined, detail: { product_id: productId, name: p.name, bin, was } });
+    if (before !== a.bin_id) {
+      const r = await putInBin(db, productId, a.bin_id);
+      if (!r.ok) return bad(r.message);
+      await logEvent(db, s, "put_away", { location_id: here ?? undefined, detail: { product_id: productId, name: p.name, bin, was } });
     }
     return json({ ok: true, result: { name: p.name, part_number: p.part_number ?? "", bin, was } });
   }

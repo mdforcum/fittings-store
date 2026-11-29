@@ -3,6 +3,8 @@
 // Also reads a part photo with the same reader the capture page uses.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { soldTogether, type LookupBin, type LookupCode, type LookupIndex, type PhotoRead } from "./lookup";
+import { partsBySpot } from "./bins";
+import { loadPlacements } from "./bins-server";
 import { spotCode, spotLine, spotPath, type Spot } from "./shelf";
 import { readPhoto, visionReady } from "./vision";
 
@@ -25,7 +27,7 @@ export async function buildIndex(db: SupabaseClient, opts: { supplier: boolean; 
   const [x, sp, pr, al, cs] = await Promise.all([
     db.from("fittings_xrefs").select("product_id, kind, brand, number, number_norm").limit(50000),
     db.from("fittings_shelf_spots").select("*").limit(20000),
-    db.from("fittings_products").select("id, spot_id").not("spot_id", "is", null).limit(20000),
+    loadPlacements(db),
     db.from("fittings_allocations").select("order_id, product_id, location_id").limit(20000),
     db.from("fittings_counter_sales").select("location_id, lines").gte("created_at", since).limit(5000),
   ]);
@@ -39,11 +41,10 @@ export async function buildIndex(db: SupabaseClient, opts: { supplier: boolean; 
   }
 
   const bins: LookupBin[] = [];
-  if (!sp.error && !pr.error) {
+  if (!sp.error) {
     const spots = (sp.data ?? []) as unknown as Spot[];
-    const inSpot = new Map<string, string[]>();
-    for (const p of (pr.data ?? []) as Row[]) inSpot.set(text(p.spot_id), [...(inSpot.get(text(p.spot_id)) ?? []), text(p.id)]);
-    for (const [spotId, ids] of inSpot) {
+    // Each shop keeps its own bin for a part, so one part can sit in several bins.
+    for (const [spotId, ids] of partsBySpot(pr.rows)) {
       const path = spotPath(spots, spotId);
       if (!path.length) continue;
       const top = (path[0] as unknown as Row).location_id;

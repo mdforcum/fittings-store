@@ -1,7 +1,9 @@
 // Put-away by scan: stand at a bin, scan its label, then scan each part that
 // lives there. Pure rules for what a scan means, so the page and the tests
-// agree. One part has one bin for now (the part's own bin on the shelf map),
-// so a part binned at another shop can't be moved from here.
+// agree. Each shop keeps its own bin for a part (lib/bins.ts), so putting a
+// part away here never touches its bin at another shop. Until
+// supabase/add-part-bins.sql has run a part has one bin in all, and one
+// binned at another shop can't be moved from here.
 import { findBin, isLoose, type CountBin } from "./counting.ts";
 import { exactLookup, smartSearch, type LookupIndex, type LookupPart } from "./lookup.ts";
 
@@ -56,4 +58,5 @@ export function putText(name: string, binCode: string, wasCode: string | null): 
   return `${name} is now in bin ${binCode}${wasCode ? ` (it was in ${wasCode})` : ""}.`;
 }
 
+/** Only said before supabase/add-part-bins.sql has run. */
 export const ELSEWHERE = "This part already has a bin at another shop, and a part can have only one bin for now. Email Backroad Iron to move it.";

@@ -373,6 +373,8 @@ dialog.sheet { margin: 0 0 0 auto; width: min(440px, 100%); max-width: 100%; hei
 
 /* Back office: hose requests */
 .hs { display: grid; gap: 18px; }
+/* The shelf map is worked standing at a shelf: every box and list is a full-size tap target. */
+.hs .field { min-height: 48px; }
 .hs-list { list-style: none; display: grid; gap: 10px; }
 .hs-item { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--rule); border-radius: 3px; background: var(--surface); }
 .hs-item.urgent { border-left: 5px solid var(--bad); }

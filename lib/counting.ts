@@ -21,7 +21,8 @@ export type CountBin = {
 export type CountOutcome = { product_id: string; name: string; from: number; to: number; held: boolean };
 
 type SpotRow = Spot & { location_id?: string | null };
-type ProductRow = { id: string; name: string; part_number: string | null; spot_id: string | null };
+type ProductRow = { id: string; name: string; part_number: string | null; spot_id?: string | null };
+type BinRow = { product_id: string; spot_id: string };
 
 /** Parts on a location's shelf with no bin there are counted as one last stop. */
 export const looseId = (locationId: string) => `loose:${locationId}`;
@@ -33,36 +34,41 @@ const byNumber = (a: CountPart, b: CountPart) => (a.part_number || a.name).local
  * The count walk for these locations, in walking order: every bin (a spot with
  * nothing under it, or any spot parts are kept in directly), then one stop per
  * location for parts stocked there that have no bin there.
+ *
+ * `placed` is each part's bin at each shop (lib/bins.ts). Left out, each
+ * part's own single bin is used.
  */
-export function countBins(spots: SpotRow[], products: ProductRow[], stocked: Array<{ product_id: string; location_id: string }>, locations: string[]): CountBin[] {
+export function countBins(spots: SpotRow[], products: ProductRow[], stocked: Array<{ product_id: string; location_id: string }>, locations: string[], placed?: BinRow[]): CountBin[] {
+  const named = new Map(products.map((p) => [p.id, p]));
+  const rows: BinRow[] = placed ?? products.filter((p) => p.spot_id).map((p) => ({ product_id: p.id, spot_id: p.spot_id as string }));
   const inSpot = new Map<string, CountPart[]>();
-  for (const p of products) {
-    if (!p.spot_id) continue;
-    const list = inSpot.get(p.spot_id) ?? [];
+  for (const r of rows) {
+    const p = named.get(r.product_id);
+    if (!p) continue;
+    const list = inSpot.get(r.spot_id) ?? [];
     list.push({ id: p.id, name: p.name, part_number: p.part_number ?? "" });
-    inSpot.set(p.spot_id, list);
+    inSpot.set(r.spot_id, list);
   }
   const parents = new Set(spots.map((s) => s.parent_id).filter((p): p is string => !!p));
   const out: CountBin[] = [];
-  /** part → the location its bin is at. */
-  const binnedAt = new Map<string, string>();
+  /** part → the locations it has a bin at (each shop keeps its own bin for a part). */
+  const binnedAt = new Map<string, Set<string>>();
   let at = "";
   for (const row of treeRows(spots)) {
     if (row.depth === 0) at = (row.spot as SpotRow).location_id ?? "";
     if (!at || !locations.includes(at)) continue;
     const parts = inSpot.get(row.spot.id) ?? [];
-    for (const p of parts) binnedAt.set(p.id, at);
+    for (const p of parts) binnedAt.set(p.id, (binnedAt.get(p.id) ?? new Set<string>()).add(at));
     if (parents.has(row.spot.id) && !parts.length) continue;
     out.push({ id: row.spot.id, code: row.code, line: row.line, location_id: at, parts: [...parts].sort(byNumber), last_at: null, last_by: "" });
   }
-  const named = new Map(products.map((p) => [p.id, p]));
   const walk: CountBin[] = [];
   for (const loc of locations) {
     walk.push(...out.filter((b) => b.location_id === loc));
     const loose: CountPart[] = [];
     const seen = new Set<string>();
     for (const s of stocked) {
-      if (s.location_id !== loc || seen.has(s.product_id) || binnedAt.get(s.product_id) === loc) continue;
+      if (s.location_id !== loc || seen.has(s.product_id) || binnedAt.get(s.product_id)?.has(loc)) continue;
       seen.add(s.product_id);
       const p = named.get(s.product_id);
       if (p) loose.push({ id: p.id, name: p.name, part_number: p.part_number ?? "" });
