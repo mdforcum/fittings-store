@@ -10,6 +10,7 @@ import {
   EXEMPT_REASONS, NO_RATE, OVERSELL_NOT_SET_UP, PAY_KINDS, POS_NOT_SET_UP, aging, readOversell, type Oversell, type ShelfCount, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
   saleError, saleNumber, settingsProblem, totals, addDays, type Customer, type ExemptReason, type PayKind, type Payment, type PosSettings, type Sale, type TaxRate,
 } from "./pos";
+import { DRAWERS_NOT_SET_UP, MOVE_KINDS, NEEDS_DRAWER, drawerError, readDrawer, type Drawer, type MoveKind } from "./pos-drawers";
 import { getConfig, json, setConfig } from "./server";
 
 type Payload = Record<string, unknown>;
@@ -43,7 +44,34 @@ export type PosData = {
   oversells: Oversell[];
   /** True once supabase/add-pos-oversell.sql has run. */
   oversell_ready: boolean;
+  /** Cash drawers: every open one, every closed one a manager hasn't checked, and the recent closed ones. Newest first. */
+  drawers: Drawer[];
+  /** True once supabase/add-pos-drawers.sql has run. */
+  drawer_ready: boolean;
 };
+
+/** This dealer's drawers with the cash in each and its cash moves. */
+async function loadDrawers(db: SupabaseClient, dealerId: string, sinceIso: string): Promise<{ ready: boolean; rows: Drawer[] }> {
+  const dr = await db.from("fittings_pos_drawers").select("*").eq("dealer_id", dealerId).order("id", { ascending: false }).limit(400);
+  if (dr.error) return { ready: false, rows: [] };
+  const rows = ((dr.data ?? []) as Payload[]).filter((d) => !d.closed_at || !d.checked_at || String(d.closed_at) >= sinceIso);
+  const ids = rows.map((d) => Number(d.id));
+  if (!ids.length) return { ready: true, rows: [] };
+  const [pr, mr] = await Promise.all([
+    db.from("fittings_pos_payments").select("drawer_id, amount_cents").eq("dealer_id", dealerId).eq("kind", "cash").in("drawer_id", ids).limit(50000),
+    db.from("fittings_pos_drawer_moves").select("*").in("drawer_id", ids).order("id").limit(20000),
+  ]);
+  if (pr.error || mr.error) return { ready: false, rows: [] };
+  const cash = new Map<number, number>();
+  for (const p of (pr.data ?? []) as Array<{ drawer_id: number; amount_cents: number }>) cash.set(Number(p.drawer_id), (cash.get(Number(p.drawer_id)) ?? 0) + p.amount_cents);
+  return { ready: true, rows: rows.map((d) => readDrawer(d, cash.get(Number(d.id)) ?? 0, (mr.data ?? []) as Payload[])) };
+}
+
+/** How many closed drawers are waiting for a manager's check (for the Home tile). */
+export async function drawersToCheck(db: SupabaseClient, dealerId: string): Promise<number> {
+  const r = await db.from("fittings_pos_drawers").select("id").eq("dealer_id", dealerId).not("closed_at", "is", null).is("checked_at", null).limit(500);
+  return r.error ? 0 : (r.data ?? []).length;
+}
 
 /** Parts sold past their shelf count at this dealer's shops and not yet settled, oldest first. */
 export async function pendingOversells(db: SupabaseClient, dealerId: string): Promise<{ ready: boolean; rows: Oversell[] }> {
@@ -84,9 +112,10 @@ async function loadPos(db: SupabaseClient, s: DealerSession): Promise<PosData> {
   const settings = readSettings(await getConfig(db, posKey(s.dealer.id)));
   const today = dayIn(settings.time_zone, new Date());
   const shops = await myShops(db, s);
-  const off: PosData = { ready: false, settings, today, locations: shops, rates: [], customers: [], sales: [], oversells: [], oversell_ready: false };
-  const [over, got, cu, tr] = await Promise.all([
+  const off: PosData = { ready: false, settings, today, locations: shops, rates: [], customers: [], sales: [], oversells: [], oversell_ready: false, drawers: [], drawer_ready: false };
+  const [over, drawers, got, cu, tr] = await Promise.all([
     pendingOversells(db, s.dealer.id),
+    loadDrawers(db, s.dealer.id, new Date(Date.now() - RECENT_DAYS * 86400_000).toISOString()),
     loadSales(db, s.dealer.id, addDays(today, -RECENT_DAYS)),
     db.from("fittings_pos_customers").select("*").eq("dealer_id", s.dealer.id).order("name").limit(CAP),
     shops.length ? db.from("fittings_tax_rates").select("*").in("location_id", shops.map((l) => l.id)).order("id").limit(CAP) : Promise.resolve({ data: [], error: null }),
@@ -105,6 +134,8 @@ async function loadPos(db: SupabaseClient, s: DealerSession): Promise<PosData> {
     sales: got.sales.filter((x) => x.sold_on >= addDays(today, -RECENT_DAYS) || owedOn(x) > 0),
     oversells: over.rows,
     oversell_ready: over.ready,
+    drawers: drawers.rows,
+    drawer_ready: drawers.ready,
   };
 }
 
@@ -176,6 +207,10 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     const payments: Payment[] = (Array.isArray(a.payments) ? (a.payments as Payload[]) : []).map((p) => ({ kind: p?.kind as PayKind, amount_cents: typeof p?.amount_cents === "number" ? p.amount_cents : 0, ref: str(p?.ref, 60) }));
     const problem = paymentProblem(payments, sum.total_cents, settings, customer);
     if (problem) return bad(problem);
+    if (settings.drawers_required && payments.some((p) => p.kind === "cash")) {
+      const d = await db.rpc("fittings_pos_drawer_for", { p_location: shop.id, p_user: s.user.id });
+      if (d.error || d.data === null) return bad(NEEDS_DRAWER, 409);
+    }
     // The page showed a total; if the price list or rate moved under it, say so instead of charging a surprise.
     if (typeof a.expect_total_cents === "number" && a.expect_total_cents !== sum.total_cents) return bad("A price or the tax rate changed while you were ringing this up. Check the total and try again.", 409);
 
@@ -204,6 +239,11 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     if (!PAY_KINDS.includes(kind) || !settings.pay_kinds.includes(kind)) return bad("This counter doesn't take that kind of payment.");
     const amount = typeof a.amount_cents === "number" && Number.isInteger(a.amount_cents) ? a.amount_cents : 0;
     if (amount < 1) return bad("Enter how much was paid.");
+    if (settings.drawers_required && kind === "cash") {
+      // Cash on account goes in the drawer at the invoice's shop: the person needs one open somewhere they work.
+      const found = await Promise.all(shops.map((l) => db.rpc("fittings_pos_drawer_for", { p_location: l.id, p_user: s.user.id })));
+      if (!found.some((d) => !d.error && d.data !== null)) return bad(NEEDS_DRAWER, 409);
+    }
     const r = await db.rpc("fittings_pos_pay", { p_dealer: s.dealer.id, p_customer: a.customer_id, p_kind: kind, p_amount: amount, p_ref: str(a.ref, 60), p_by: s.user.id, p_by_name: who });
     if (r.error) return bad(saleError(r.error.message), 409);
     const cr = await db.from("fittings_pos_customers").select("name").eq("id", a.customer_id).maybeSingle();
@@ -224,6 +264,61 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     const shop = shops.find((l) => l.id === sold.location_id);
     await h.log("pos_void", { location_id: sold.location_id, detail: { sale_id: id, number: saleNumber(shop?.code ?? "", id), total_cents: sold.total_cents, reason } });
     return json({ ok: true, result: { ...(await fresh()), stock: await h.stock() } });
+  }
+
+  if (action.startsWith("pos.drawer.")) {
+    const there = await db.from("fittings_pos_drawers").select("id").limit(1);
+    if (there.error) return bad(DRAWERS_NOT_SET_UP, 503);
+    const id = typeof a.drawer_id === "number" && Number.isInteger(a.drawer_id) ? a.drawer_id : 0;
+    const cents = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100_000_000 ? v : -1);
+    // A drawer is its opener's to work: someone else's takes a manager.
+    const mine = async () => {
+      const r = await db.from("fittings_pos_drawers").select("id, location_id, opened_by, label, opened_by_name").eq("id", id).eq("dealer_id", s.dealer.id).maybeSingle();
+      return r.error || !r.data ? null : (r.data as { id: number; location_id: string; opened_by: string | null; label: string; opened_by_name: string });
+    };
+
+    if (action === "pos.drawer.open") {
+      const shop = shops.find((l) => l.id === a.location_id);
+      if (!shop) return bad("That isn't one of your shops.", 403);
+      const start = cents(a.start_cents);
+      if (start < 0) return bad("Count the cash you are starting with and enter it.");
+      const r = await db.rpc("fittings_pos_drawer_open", { p_dealer: s.dealer.id, p_location: shop.id, p_label: str(a.label, 60), p_start: start, p_by: s.user.id, p_by_name: who });
+      if (r.error) return bad(drawerError(r.error.message), 409);
+      await h.log("pos_drawer_open", { location_id: shop.id, detail: { drawer_id: r.data, start_cents: start, label: str(a.label, 60) } });
+      return json({ ok: true, result: await fresh() });
+    }
+    const d = await mine();
+    if (!d) return bad("That drawer isn't one of yours.", 404);
+    if (action === "pos.drawer.check") {
+      if (!manager) return bad("Only a manager can check a closed drawer.", 403);
+      const r = await db.rpc("fittings_pos_drawer_check", { p_dealer: s.dealer.id, p_drawer: id, p_note: str(a.note, 200), p_by_name: who });
+      if (r.error) return bad(drawerError(r.error.message), 409);
+      await h.log("pos_drawer_check", { location_id: d.location_id, detail: { drawer_id: id, opened_by: d.opened_by_name, note: str(a.note, 200) } });
+      return json({ ok: true, result: await fresh() });
+    }
+    if (d.opened_by !== s.user.id && !manager) return bad("That is someone else's drawer. Ask them or a manager.", 403);
+    if (action === "pos.drawer.move") {
+      const kind = a.kind as MoveKind;
+      if (!MOVE_KINDS.includes(kind)) return bad("Pick what the cash is doing.");
+      const amount = cents(a.amount_cents);
+      if (amount < 1) return bad("Enter the amount in dollars and cents.");
+      const reason = str(a.reason, 200);
+      if (reason.length < 3) return bad("Say what the cash is for.");
+      const r = await db.rpc("fittings_pos_drawer_move", { p_dealer: s.dealer.id, p_drawer: id, p_kind: kind, p_amount: amount, p_reason: reason, p_by_name: who });
+      if (r.error) return bad(drawerError(r.error.message), 409);
+      await h.log("pos_drawer_move", { location_id: d.location_id, detail: { drawer_id: id, kind, amount_cents: amount, reason } });
+      return json({ ok: true, result: await fresh() });
+    }
+    if (action === "pos.drawer.close") {
+      const counted = cents(a.counted_cents);
+      if (counted < 0) return bad("Count the cash in the drawer and enter it.");
+      const r = await db.rpc("fittings_pos_drawer_close", { p_dealer: s.dealer.id, p_drawer: id, p_counted: counted, p_note: str(a.note, 200), p_by_name: who });
+      if (r.error) return bad(drawerError(r.error.message), 409);
+      const out = r.data as { expected_cents: number; counted_cents: number; over_short_cents: number };
+      await h.log("pos_drawer_close", { location_id: d.location_id, detail: { drawer_id: id, ...out, note: str(a.note, 200), opened_by: d.opened_by_name } });
+      return json({ ok: true, result: { closed: out, ...(await fresh()) } });
+    }
+    return bad("Unknown action.");
   }
 
   if (action === "pos.oversell.settle") {
@@ -265,7 +360,7 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     if (problem) return bad(problem);
     const next = readSettings({ ...settings, ...input });
     await setConfig(db, posKey(s.dealer.id), next);
-    await h.log("pos_settings", { detail: { tax_default_on: next.tax_default_on, pay_kinds: next.pay_kinds, allow_account: next.allow_account, terms_days: next.terms_days } });
+    await h.log("pos_settings", { detail: { tax_default_on: next.tax_default_on, pay_kinds: next.pay_kinds, allow_account: next.allow_account, terms_days: next.terms_days, drawers_required: next.drawers_required } });
     return json({ ok: true, result: await fresh() });
   }
 

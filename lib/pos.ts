@@ -32,8 +32,10 @@ export type PosSettings = {
   invoice_footer: string;
   /** The shop's clock, for the day a sale and a rate fall on. */
   time_zone: string;
+  /** Cash can be taken only into an open cash drawer. */
+  drawers_required: boolean;
 };
-export const POS_DEFAULTS: PosSettings = { tax_default_on: true, pay_kinds: ["cash", "check", "card"], allow_account: true, terms_days: 30, invoice_footer: "", time_zone: "America/Chicago" };
+export const POS_DEFAULTS: PosSettings = { tax_default_on: true, pay_kinds: ["cash", "check", "card"], allow_account: true, terms_days: 30, invoice_footer: "", time_zone: "America/Chicago", drawers_required: false };
 export const TERMS_CHOICES = [0, 7, 10, 15, 30, 45, 60, 90];
 export const TERMS_MAX = 365;
 export const FOOTER_MAX = 300;
@@ -63,6 +65,7 @@ export function readSettings(raw: unknown): PosSettings {
     terms_days: terms,
     invoice_footer: typeof r.invoice_footer === "string" ? r.invoice_footer.slice(0, FOOTER_MAX) : "",
     time_zone: okZone(r.time_zone) ? r.time_zone : POS_DEFAULTS.time_zone,
+    drawers_required: r.drawers_required === true,
   };
 }
 

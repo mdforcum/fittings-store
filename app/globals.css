@@ -909,6 +909,7 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
 .pos-change { font-weight: 800; font-size: 1.3rem; padding: 10px; border: 2px solid var(--ink, #111); margin: 0; }
 .pos-owed { font-size: 1.15rem; margin: 0; }
 .pos-rate { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--rule); }
+.pos-denoms { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 .pos-over { display: grid; gap: 8px; font-size: 18px; }
 .pos-over .field { min-height: 48px; width: 100%; max-width: 420px; box-sizing: border-box; font-size: 18px; }
 .pos-over .pos-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -930,6 +931,9 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
   body:has(.rc) * { visibility: hidden; }
   body:has(.rc) .rc, body:has(.rc) .rc * { visibility: visible; }
   .rc { position: absolute; left: 0; top: 0; width: 100%; border: 0; }
+  /* Several statements: one page each. */
+  body:has(.rc-set) .rc-set { position: absolute; left: 0; top: 0; width: 100%; }
+  body:has(.rc-set) .rc { position: static; break-after: page; }
   .pos-noprint { display: none !important; }
 }
 

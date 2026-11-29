@@ -4,6 +4,7 @@
 // the limit and the tax setup are a manager's to set.
 import { useState } from "react";
 import { EXEMPT_REASONS, EXEMPT_WORDS, PAY_WORDS, TERMS_CHOICES, money, owedOn, parseMoney, saleNumber, termsText, type Customer, type ExemptReason, type PayKind } from "@/lib/pos";
+import Statement from "./Statement";
 import { dayText, type Call, type Me, type PosData } from "./types";
 
 type Draft = {
@@ -16,7 +17,9 @@ const draftOf = (c: Customer | null): Draft => ({
   tax_exempt: c?.tax_exempt ?? false, exempt_reason: c?.exempt_reason ?? "", exempt_note: c?.exempt_note ?? "", exempt_on_file: c?.exempt_on_file ?? "", active: c?.active ?? true,
 });
 
-export default function Customers({ pos, me, call, onData, onOpenSale }: { pos: PosData; me: Me; call: Call; onData: (r: Record<string, unknown>) => void; onOpenSale: (id: number) => void }) {
+export default function Customers({ pos, me, dealerName, call, onData, onOpenSale }: { pos: PosData; me: Me; dealerName: string; call: Call; onData: (r: Record<string, unknown>) => void; onOpenSale: (id: number) => void }) {
+  // Statements to show: one customer's, or everyone who owes.
+  const [statements, setStatements] = useState<string[] | null>(null);
   const [find, setFind] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -52,6 +55,8 @@ export default function Customers({ pos, me, call, onData, onOpenSale }: { pos: 
       : base;
     void send({ action: "pos.customer.save", id: draft.id, customer }, `${draft.name.trim()} is saved.`);
   }
+
+  if (statements) return <Statement customers={pos.customers.filter((c) => statements.includes(c.id))} pos={pos} dealerName={dealerName} onBack={() => setStatements(null)} />;
 
   if (draft)
     return (
@@ -253,9 +258,16 @@ export default function Customers({ pos, me, call, onData, onOpenSale }: { pos: 
             </div>
           </fieldset>
         )}
-        <button type="button" className="btn ghost" onClick={() => { setDraft(draftOf(open)); setNote(null); }}>
-          Change this customer
-        </button>
+        <div className="inline">
+          {open.owed_cents > 0 && (
+            <button type="button" className="btn ghost" onClick={() => setStatements([open.id])}>
+              Statement to print
+            </button>
+          )}
+          <button type="button" className="btn ghost" onClick={() => { setDraft(draftOf(open)); setNote(null); }}>
+            Change this customer
+          </button>
+        </div>
       </div>
     );
 
@@ -271,6 +283,11 @@ export default function Customers({ pos, me, call, onData, onOpenSale }: { pos: 
         <p className={note.bad ? "err" : "po-saved"} role={note.bad ? "alert" : "status"}>
           {note.text}
         </p>
+      )}
+      {pos.customers.some((c) => c.owed_cents > 0) && (
+        <button type="button" className="btn ghost" onClick={() => setStatements(pos.customers.filter((c) => c.owed_cents > 0).map((c) => c.id))}>
+          Statements for everyone who owes
+        </button>
       )}
       {pos.customers.length > 6 && (
         <label>

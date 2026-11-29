@@ -107,6 +107,10 @@ export default function Settings({ pos, call, onData }: { pos: PosData; call: Ca
         <p className="hint">Card means a card you ran on your own card machine. This page records it; it does not charge the card.</p>
       </fieldset>
       <label className="pos-check">
+        <input type="checkbox" checked={s.drawers_required} onChange={(e) => setS({ ...s, drawers_required: e.target.checked })} />
+        <span>Take cash only when a cash drawer is open</span>
+      </label>
+      <label className="pos-check">
         <input type="checkbox" checked={s.allow_account} onChange={(e) => setS({ ...s, allow_account: e.target.checked })} />
         <span>Let customers with an account buy now and pay later</span>
       </label>

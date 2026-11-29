@@ -7,8 +7,8 @@ import {
 
 test("settings fall back to safe defaults and keep what a dealer chose", () => {
   assert.deepEqual(readSettings(null), POS_DEFAULTS);
-  const s = readSettings({ tax_default_on: false, pay_kinds: ["cash", "bitcoin"], allow_account: false, terms_days: 15, invoice_footer: "Thanks!", time_zone: "America/Denver" });
-  assert.deepEqual(s, { tax_default_on: false, pay_kinds: ["cash"], allow_account: false, terms_days: 15, invoice_footer: "Thanks!", time_zone: "America/Denver" });
+  const s = readSettings({ tax_default_on: false, pay_kinds: ["cash", "bitcoin"], allow_account: false, terms_days: 15, invoice_footer: "Thanks!", time_zone: "America/Denver", drawers_required: true });
+  assert.deepEqual(s, { tax_default_on: false, pay_kinds: ["cash"], allow_account: false, terms_days: 15, invoice_footer: "Thanks!", time_zone: "America/Denver", drawers_required: true });
   assert.equal(readSettings({ time_zone: "Mars/Olympus" }).time_zone, POS_DEFAULTS.time_zone);
   assert.deepEqual(readSettings({ pay_kinds: [] }).pay_kinds, POS_DEFAULTS.pay_kinds, "a counter always has a way to pay");
   assert.equal(settingsProblem({ pay_kinds: [], terms_days: 30 }), "Pick at least one way to pay.");

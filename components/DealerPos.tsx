@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PortalData } from "@/app/api/dealer/route";
 import { POS_NOT_SET_UP, money, owedOn, saleNumber } from "@/lib/pos";
 import Customers from "./pos/Customers";
+import Drawers from "./pos/Drawers";
 import Oversells from "./pos/Oversells";
 import Receipt from "./pos/Receipt";
 import Reports from "./pos/Reports";
@@ -13,7 +14,7 @@ import Sale from "./pos/Sale";
 import Settings from "./pos/Settings";
 import { dayText, type Call, type PortalStock, type PosData } from "./pos/types";
 
-type Screen = "sale" | "customers" | "sales" | "report" | "settings";
+type Screen = "sale" | "customers" | "sales" | "drawer" | "report" | "settings";
 
 export default function DealerPos({ data, call }: { data: PortalData; call: Call }) {
   const me = { name: data.me.name, manager: data.me.role === "manager" };
@@ -46,7 +47,7 @@ export default function DealerPos({ data, call }: { data: PortalData; call: Call
     setScreen(s);
     setReceipt(null);
   };
-  const tabs: Array<[Screen, string]> = [["sale", "New sale"], ["customers", "Customers"], ["sales", "Sales"], ["report", "Report"], ...(me.manager ? ([["settings", "Counter settings"]] as Array<[Screen, string]>) : [])];
+  const tabs: Array<[Screen, string]> = [["sale", "New sale"], ["customers", "Customers"], ["sales", "Sales"], ["drawer", "Cash drawer"], ["report", "Report"], ...(me.manager ? ([["settings", "Counter settings"]] as Array<[Screen, string]>) : [])];
   const code = (locId: string) => pos.locations.find((l) => l.id === locId)?.code ?? "";
 
   return (
@@ -91,7 +92,9 @@ export default function DealerPos({ data, call }: { data: PortalData; call: Call
           }}
         />
       ) : screen === "customers" ? (
-        <Customers pos={pos} me={me} call={call} onData={take} onOpenSale={(id) => setReceipt({ id, change: 0 })} />
+        <Customers pos={pos} me={me} dealerName={data.dealer.name} call={call} onData={take} onOpenSale={(id) => setReceipt({ id, change: 0 })} />
+      ) : screen === "drawer" ? (
+        <Drawers pos={pos} me={me} myId={data.me.id} call={call} onData={take} />
       ) : screen === "report" ? (
         <Reports pos={pos} call={call} />
       ) : screen === "settings" && me.manager ? (

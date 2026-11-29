@@ -7,7 +7,7 @@ import { MAX_IDLE_MINUTES, pinsReady, readIdle, readPeople, type Person } from "
 import { okEmail } from "@/lib/operations";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
 import { ELSEWHERE } from "@/lib/putaway";
-import { pendingOversells, runPos } from "@/lib/pos-server";
+import { drawersToCheck, pendingOversells, runPos } from "@/lib/pos-server";
 import type { Oversell } from "@/lib/pos";
 import { binFinder } from "@/lib/bins";
 import { loadPlacements, putInBin } from "@/lib/bins-server";
@@ -113,6 +113,8 @@ export type PortalData = {
   returns_ready: boolean;
   /** Parts sold past their shelf count at the counter, waiting for a manager to set the true count. */
   oversells: Oversell[];
+  /** Closed cash drawers waiting for a manager's check. */
+  drawers_to_check: number;
   /** PIN switching on a shared scanner (supabase/add-dealer-pins.sql): who can take over, and when an idle scanner asks. */
   pins: { ready: boolean; idle_minutes: number; people: Person[] };
 };
@@ -183,6 +185,7 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
     returns,
     returns_ready: !rc.error,
     oversells: (await pendingOversells(db, s.dealer.id)).rows,
+    drawers_to_check: s.user.role === "manager" ? await drawersToCheck(db, s.dealer.id) : 0,
     pins,
   };
   if (!mine.length) return base;

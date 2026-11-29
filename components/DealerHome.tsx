@@ -115,6 +115,9 @@ export default function DealerHome({
     ...(data.oversells.length
       ? [{ key: "oversold", n: data.oversells.length, label: data.oversells.length === 1 ? "Part sold past its shelf count" : "Parts sold past their shelf count", detail: manager ? "Count the bin and set the true count. Until then it can't be sold" : "Waiting on a manager to count the bin", to: "counter" as View, tone: "bad" as const }]
       : []),
+    ...(data.drawers_to_check
+      ? [{ key: "drawers", n: data.drawers_to_check, label: data.drawers_to_check === 1 ? "Closed cash drawer to check" : "Closed cash drawers to check", detail: "Counter, then Cash drawer", to: "counter" as View, tone: "todo" as const }]
+      : []),
     { key: "low", n: low ? running : "…", label: "Running low", detail: "At or under the low-stock number, or under a month left", to: "stock", tone: running ? "todo" : "clear" },
     { key: "out", n: low ? out : "…", label: "Out on your shelf", detail: "Parts you stock or sold that are at zero", to: "stock", tone: out ? "bad" : "clear" },
     { key: "done", n: at ? needs.shipped7 : "…", label: "Shipped in the last 7 days", detail: "Orders you finished", to: "done", tone: "clear" },

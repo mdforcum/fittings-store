@@ -144,6 +144,16 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} sold ${String(d.sold_qty ?? "")} of ${String(d.name ?? "a part")} past the shelf count on sale ${String(d.number ?? "")}: the count said ${String(d.system_qty ?? "")}, ${who} counted ${String(d.counted_qty ?? "")} on the shelf. A manager needs to set the true count`;
     case "pos_oversell_settled":
       return `${who} set the count of ${String(d.name ?? "a part")} to ${String(d.qty ?? "")} after it was sold past the shelf count${d.sold_by ? ` by ${String(d.sold_by)}` : ""}${d.note ? `: ${String(d.note)}` : ""}`;
+    case "pos_drawer_open":
+      return `${who} opened a cash drawer with $${(Number(d.start_cents ?? 0) / 100).toFixed(2)}`;
+    case "pos_drawer_move":
+      return `${who} ${d.kind === "paid_in" ? "put" : d.kind === "drop" ? "moved" : "paid"} $${(Number(d.amount_cents ?? 0) / 100).toFixed(2)} ${d.kind === "paid_in" ? "into the cash drawer" : d.kind === "drop" ? "from the cash drawer to the safe" : "out of the cash drawer"}: ${String(d.reason ?? "")}`;
+    case "pos_drawer_close": {
+      const off = Number(d.over_short_cents ?? 0);
+      return `${who} closed ${d.opened_by && d.opened_by !== who ? `${String(d.opened_by)}'s` : "a"} cash drawer: counted $${(Number(d.counted_cents ?? 0) / 100).toFixed(2)}, ${off === 0 ? "even" : off > 0 ? `over by $${(off / 100).toFixed(2)}` : `short by $${(-off / 100).toFixed(2)}`}${d.note ? ` (${String(d.note)})` : ""}`;
+    }
+    case "pos_drawer_check":
+      return `${who} checked ${d.opened_by ? `${String(d.opened_by)}'s` : "a"} closed cash drawer${d.note ? `: ${String(d.note)}` : ""}`;
     case "pos_payment":
       return `${who} took $${(Number(d.amount_cents ?? 0) / 100).toFixed(2)} on account from ${String(d.customer || "a customer")}`;
     case "pos_void":
