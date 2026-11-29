@@ -876,6 +876,13 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
 .dc-all .btn { min-height: 48px; }
 .dc-ok { color: var(--ok); font-size: .88rem; }
 .dc .btn { min-height: 48px; }
+/* My shelf map (dealer page): worked on a phone at the shelf. */
+.dm .field { min-height: 48px; width: 100%; max-width: 420px; box-sizing: border-box; }
+.dm .panel { display: grid; gap: 8px; }
+.dm .panel h3 { margin: 0; font-size: 1.1rem; }
+.dm .panel label, .dm-shop { display: grid; gap: 4px; font-weight: 600; }
+.dm-tree .inline { align-items: center; }
+.dm .hs-head strong { overflow-wrap: anywhere; }
 /* "Who's using this?" on a shared scanner. */
 .sw-back { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(15, 23, 30, .55); overflow: auto; }
 .sw-back.sw-locked { background: var(--bg); }

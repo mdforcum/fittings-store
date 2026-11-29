@@ -19,6 +19,7 @@ import { buildIndex, readPartPhoto } from "@/lib/lookup-server";
 import { onhandMap } from "@/lib/places";
 import { pullOrder, pullProgress, type PullLine } from "@/lib/pulling";
 import { findIt, spotCode, spotPath, type Spot } from "@/lib/shelf";
+import { lineOf, mySpots, planSave, removeProblem, suggestTopCode, type MapSpot } from "@/lib/shelf-map";
 import { OVERRIDE_MIN, checkProblem, readRules, splitCounts, type DealerRules, type Role, type ShipCheck } from "@/lib/roles";
 import { normalizeLocation } from "@/lib/places";
 import { monthOf, monthRange, readSettlement } from "@/lib/settlements";
@@ -745,6 +746,67 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
       await logEvent(db, s, "put_away", { location_id: here ?? undefined, detail: { product_id: productId, name: p.name, bin, was } });
     }
     return json({ ok: true, result: { name: p.name, part_number: p.part_number ?? "", bin, was } });
+  }
+
+  // The dealer's own shelf map: the aisles, shelves and bins in its shops ----------------
+  if (action === "map.load" || action === "map.save" || action === "map.remove") {
+    const locs = ((await db.from("fittings_locations").select("id, name, code, active").eq("dealer_id", s.dealer.id).eq("kind", "store")).data ?? []) as Array<{ id: string; name: string; code: string | null; active?: boolean }>;
+    const mine = locs.filter((l) => l.active !== false).map((l) => l.id);
+    const load = async () => {
+      const [sp, placed] = await Promise.all([db.from("fittings_shelf_spots").select("*").limit(20000), loadPlacements(db)]);
+      if (sp.error) return null;
+      const all = (sp.data ?? []) as MapSpot[];
+      const own = mySpots(all, mine);
+      const ids = new Set(own.map((x) => x.id));
+      const counts: Record<string, number> = {};
+      for (const r of placed.rows) if (ids.has(r.spot_id)) counts[r.spot_id] = (counts[r.spot_id] ?? 0) + 1;
+      return { all, own, counts };
+    };
+    const got = await load();
+    if (!got) return bad("The shelf map could not be loaded. Try again.");
+    const view = (g: NonNullable<Awaited<ReturnType<typeof load>>>) => ({
+      spots: g.own.map((x) => ({ id: x.id, parent_id: x.parent_id, level: x.level, code: x.code, label: x.label, sort: x.sort, location_id: x.location_id ?? null })),
+      counts: g.counts,
+      // A code to offer for each shop that has no shelf map yet.
+      starts: Object.fromEntries(locs.filter((l) => mine.includes(l.id) && !g.all.some((x) => !x.parent_id && x.location_id === l.id)).map((l) => [l.id, suggestTopCode(g.all, l.code ?? "", l.name)])),
+      can_change: s.user.role === "manager",
+    });
+    if (action === "map.load") return json({ ok: true, result: view(got) });
+    if (s.user.role !== "manager") return bad("Only a manager can change the shelf map.", 403);
+
+    if (action === "map.save") {
+      const plan = planSave(got.all, mine, {
+        id: isId(a.id) ? a.id : null,
+        parent_id: isId(a.parent_id) ? a.parent_id : null,
+        location_id: isId(a.location_id) ? a.location_id : null,
+        level: str(a.level, 40),
+        code: str(a.code, 12),
+        label: str(a.label, 80),
+        count: typeof a.count === "number" ? a.count : 1,
+      });
+      if (!plan.ok) return bad(plan.message, plan.status);
+      const w = plan.kind === "add" ? await db.from("fittings_shelf_spots").insert(plan.rows) : await db.from("fittings_shelf_spots").update(plan.row).eq("id", plan.id);
+      // Two people adding the same code at once: the database keeps one.
+      if (w.error) return bad(w.error.code === "23505" ? "That code was just taken. Pick another." : "That didn't save. Try again.", w.error.code === "23505" ? 409 : 400);
+      if (plan.kind === "add") await logEvent(db, s, "map_added", { location_id: plan.location_id, detail: { codes: plan.codes.slice(0, 60), level: plan.rows[0].level, n: plan.codes.length } });
+      else if (plan.was !== plan.code || got.all.find((x) => x.id === plan.id)?.label !== plan.row.label || got.all.find((x) => x.id === plan.id)?.level !== plan.row.level)
+        await logEvent(db, s, "map_changed", { location_id: plan.location_id, detail: { code: plan.code, was: plan.was, level: plan.row.level, label: plan.row.label } });
+      const next = await load();
+      return json({ ok: true, result: { ...(next ? view(next) : view(got)), codes: plan.kind === "add" ? plan.codes : [plan.code] } });
+    }
+
+    // map.remove
+    if (!isId(a.id)) return bad("That spot no longer exists.");
+    const problem = removeProblem(got.all, mine, a.id, got.counts[a.id] ?? 0);
+    if (problem) return bad(problem.message, problem.status);
+    const code = spotCode(spotPath(got.all, a.id));
+    const line = lineOf(got.all, a.id);
+    const loc = (spotPath(got.all, a.id)[0] as MapSpot | undefined)?.location_id ?? undefined;
+    const d = await db.from("fittings_shelf_spots").delete().eq("id", a.id);
+    if (d.error) return bad(d.error.code === "23503" ? "Something still sits in that spot. Move it first." : "That didn't save. Try again.");
+    await logEvent(db, s, "map_removed", { location_id: loc, detail: { code, line } });
+    const next = await load();
+    return json({ ok: true, result: next ? view(next) : view(got) });
   }
 
   if (action === "count.days.save") {

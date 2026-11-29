@@ -134,6 +134,15 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} started a return on${order}: ${Number(d.parts ?? 0)} part${Number(d.parts ?? 0) === 1 ? "" : "s"} brought back`;
     case "return_checked":
       return `${who} checked a return on${order}: ${String(d.back ?? 0)} of ${String(d.asked ?? "?")} came back`;
+    case "map_added": {
+      const codes = Array.isArray(d.codes) ? (d.codes as unknown[]).map(String) : [];
+      const n = Number(d.n ?? codes.length) || codes.length;
+      return n > 1 ? `${who} added ${n} spots to the shelf map: ${codes[0] ?? "?"} to ${codes[codes.length - 1] ?? "?"}` : `${who} added ${codes[0] ?? "a spot"} to the shelf map`;
+    }
+    case "map_changed":
+      return `${who} changed ${String(d.was ?? "a spot")} on the shelf map${d.code && d.code !== d.was ? `: it is now ${String(d.code)}` : ""}`;
+    case "map_removed":
+      return `${who} removed ${String(d.code ?? "a spot")} from the shelf map`;
     case "put_away":
       return `${who} put ${String(d.name ?? "a part")} in bin ${String(d.bin ?? "?")}${d.was && d.was !== d.bin ? ` (it was in ${String(d.was)})` : ""}`;
     case "password_changed":
