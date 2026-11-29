@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test \"tests/*.test.ts\"",
+    "test:db": "bash scripts/db-test.sh",
+    "e2e": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/run.mjs",
     "live-check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/live-check.mjs"
   },
   "dependencies": {

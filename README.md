@@ -354,7 +354,26 @@ npm install
 npm run dev      # local site
 npm test         # unit tests: matching, photo reading rules, supplier pages, barcodes
 npm run check    # lint, type check, tests and production build: run before every push
+npm run test:db  # database tests, each on a fresh scratch database (needs a local Postgres)
+npm run e2e      # browser tests against a test build and local stand-ins (needs Chrome)
 ```
+
+GitHub runs all three on every push to `main` and on every pull request
+(`.github/workflows/check.yml`). It needs no secrets and never touches the live
+database.
+
+- **Database tests** (`scripts/db-test.sh`). Every `supabase/test-*.sql` runs on
+  its own fresh database with the schema and each change loaded twice, in the
+  order listed at the top of the script. Add a new `add-<name>.sql` to that list.
+  The script only runs against a Postgres on the same machine.
+- **Browser tests** (`e2e/`). `e2e/run.mjs` builds the site pointed at
+  `e2e/fake.mjs`, a local stand-in for the database, and drives Chrome through
+  the back-office header, dealer logins, return checks, counting and the shelf
+  map, and the whole counter. `npm run e2e -- counter` runs one. The stand-in
+  has no database rules of its own (no triggers or unique indexes): those are
+  what the database tests are for. The test build replaces `.next`, so build
+  again before anything that needs the real one. Screenshots go to `SHOTS_DIR`,
+  or a folder in the temp directory.
 
 Money is stored in cents. Margin means profit as a share of the sell price:
 `price = cost / (1 - margin)`.
