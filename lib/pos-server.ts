@@ -51,7 +51,7 @@ export type PosData = {
   /** True once supabase/add-pos-drawers.sql has run. */
   drawer_ready: boolean;
   /** Labor and other charges can go on a counter sale (supabase/add-pos-charges.sql), at the shop's labor rate. */
-  charges: { ready: boolean; labor_rate_cents: number; tax_labor: boolean };
+  charges: { ready: boolean; labor_rate_cents: number };
 };
 
 /** This dealer's drawers with the cash in each and its cash moves. */
@@ -118,7 +118,7 @@ async function loadPos(db: SupabaseClient, s: DealerSession): Promise<PosData> {
   const shops = await myShops(db, s);
   const [svcRaw, chargesOn] = await Promise.all([getConfig(db, serviceKey(s.dealer.id)), db.rpc("fittings_pos_charges_ready")]);
   const svc = readServiceSettings(svcRaw);
-  const charges = { ready: !chargesOn.error && chargesOn.data === true, labor_rate_cents: svc.labor_rate_cents, tax_labor: svc.tax_labor };
+  const charges = { ready: !chargesOn.error && chargesOn.data === true, labor_rate_cents: svc.labor_rate_cents };
   const off: PosData = { ready: false, settings, today, locations: shops, rates: [], customers: [], sales: [], oversells: [], oversell_ready: false, drawers: [], drawer_ready: false, charges };
   const [over, drawers, got, cu, tr] = await Promise.all([
     pendingOversells(db, s.dealer.id),

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import BinLabelSheet from "@/components/BinLabelSheet";
 import { loadBinLabels, loadLabelStyles, loadPartLabels } from "@/lib/bin-labels-server";
 import { currentDealer } from "@/lib/dealer-session";
+import { agreementLocked } from "@/lib/terms-server";
 import { adminDb } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,7 @@ export const metadata: Metadata = { title: "Bin labels", robots: { index: false,
 export default async function DealerLabelsPage() {
   const db = adminDb();
   const s = await currentDealer(db);
-  if (!s) {
+  if (!s || (await agreementLocked(db, s.dealer.id))) {
     return (
       <main className="center portal">
         <p>Sign in to the dealer page first, then open bin labels from there.</p>

@@ -257,13 +257,12 @@ function JobList({ jobs, code, today, onOpen }: { jobs: WorkOrder[]; code: (locI
 
 function Settings({ svc, call, onData, say }: { svc: ServiceData; call: Call; onData: (r: Record<string, unknown> | undefined) => void; say: Say }) {
   const [rate, setRate] = useState(svc.settings.labor_rate_cents ? String(svc.settings.labor_rate_cents / 100) : "");
-  const [taxLabor, setTaxLabor] = useState(svc.settings.tax_labor);
   const [printNote, setPrintNote] = useState(svc.settings.print_note);
   const [round, setRound] = useState<RoundStep>(svc.settings.clock_round_minutes);
   const [busy, setBusy] = useState(false);
   async function save() {
     setBusy(true);
-    const r = await call({ action: "service.settings.save", labor_rate: rate, tax_labor: taxLabor, print_note: printNote, clock_round_minutes: round });
+    const r = await call({ action: "service.settings.save", labor_rate: rate, print_note: printNote, clock_round_minutes: round });
     setBusy(false);
     if (!r.ok) return say(r.message ?? "That didn't save. Try again.", true);
     onData(r.result);
@@ -276,11 +275,7 @@ function Settings({ svc, call, onData, say }: { svc: ServiceData; call: Call; on
         What an hour of labor is billed at, in dollars
         <input className="field" inputMode="decimal" value={rate} maxLength={8} onChange={(e) => setRate(e.target.value)} />
       </label>
-      <label className="pos-check">
-        <input type="checkbox" checked={taxLabor} onChange={(e) => setTaxLabor(e.target.checked)} />
-        Figure sales tax on labor
-      </label>
-      <p className="hint">Parts always have sales tax figured on them unless the bill is marked no tax. Whether labor is taxed is your call: ask your accountant if you aren&apos;t sure.</p>
+      <p className="hint">Labor never has sales tax added. Parts have sales tax figured on them unless the bill is marked no tax.</p>
       {svc.clock.ready && (
         <label>
           How clocked time is rounded when it goes on the bill

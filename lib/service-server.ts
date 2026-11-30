@@ -164,10 +164,10 @@ export async function runService(db: SupabaseClient, s: DealerSession, action: s
     const printNote = typeof a.print_note === "string" ? a.print_note.replace(/\r\n/g, "\n").trim().slice(0, PRINT_NOTE_MAX) : data.settings.print_note;
     const step = a.clock_round_minutes === undefined ? data.settings.clock_round_minutes : ROUND_STEPS.includes(Number(a.clock_round_minutes) as RoundStep) ? (Number(a.clock_round_minutes) as RoundStep) : null;
     if (step === null) return bad("Pick how clocked time is rounded.");
-    const value: ServiceSettings = { labor_rate_cents: rate, tax_labor: a.tax_labor === true, print_note: printNote, clock_round_minutes: step };
+    const value: ServiceSettings = { labor_rate_cents: rate, tax_labor: false, print_note: printNote, clock_round_minutes: step };
     await setConfig(db, serviceKey(dealerId), value);
-    const noteOnly = printNote !== data.settings.print_note && rate === data.settings.labor_rate_cents && value.tax_labor === data.settings.tax_labor;
-    await h.log("service_settings", { detail: { labor_rate_cents: rate, tax_labor: value.tax_labor, ...(noteOnly ? { note_only: true } : {}), ...(step !== data.settings.clock_round_minutes ? { clock_round_minutes: step } : {}) } });
+    const noteOnly = printNote !== data.settings.print_note && rate === data.settings.labor_rate_cents ;
+    await h.log("service_settings", { detail: { labor_rate_cents: rate, ...(noteOnly ? { note_only: true } : {}), ...(step !== data.settings.clock_round_minutes ? { clock_round_minutes: step } : {}) } });
     return json({ ok: true, result: await fresh() });
   }
 

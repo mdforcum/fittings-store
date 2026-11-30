@@ -31,8 +31,8 @@ export const MANAGERS_ONLY = "That is a manager's call. Ask your manager.";
 export type ServiceSettings = {
   /** What an hour of labor is billed at. 0 until a manager sets it. */
   labor_rate_cents: number;
-  /** New labor lines are marked to have sales tax figured on them. */
-  tax_labor: boolean;
+  /** Always false: Backroad Iron adds no sales tax to labor (a decision of Nov 30, 2026). Kept so older saved settings still read. */
+  tax_labor: false;
   /** The shop's own words, printed at the bottom of every estimate and work order. */
   print_note: string;
   /** Clocked time becomes labor rounded to this many minutes, to the nearest: 1, 6 or 15. */
@@ -49,7 +49,7 @@ export function readServiceSettings(raw: unknown): ServiceSettings {
   const r = (typeof raw === "object" && raw ? raw : {}) as Record<string, unknown>;
   const rate = typeof r.labor_rate_cents === "number" && Number.isInteger(r.labor_rate_cents) && r.labor_rate_cents >= 0 && r.labor_rate_cents <= RATE_MAX_CENTS ? r.labor_rate_cents : 0;
   const step = r.clock_round_minutes === 1 || r.clock_round_minutes === 15 ? r.clock_round_minutes : 6;
-  return { labor_rate_cents: rate, tax_labor: r.tax_labor === true, print_note: typeof r.print_note === "string" ? r.print_note.slice(0, PRINT_NOTE_MAX) : "", clock_round_minutes: step };
+  return { labor_rate_cents: rate, tax_labor: false, print_note: typeof r.print_note === "string" ? r.print_note.slice(0, PRINT_NOTE_MAX) : "", clock_round_minutes: step };
 }
 
 // ---- Rows as the page reads them -------------------------------------------------------------
@@ -322,7 +322,7 @@ export function lineFor(
       if (Number.isNaN(rate) || rate > RATE_MAX_CENTS) return { problem: "Type the rate for an hour in dollars, like 95." };
     }
     if (!rate && !free) return { problem: NO_LABOR_RATE };
-    return { line: { kind, description, qty: hours, price_cents: rate, taxable: settings.tax_labor, no_charge: free, tech_id: typeof input.tech_id === "string" ? input.tech_id : "", tech_name: clip(input.tech_name, 80) } };
+    return { line: { kind, description, qty: hours, price_cents: rate, taxable: false, no_charge: free, tech_id: typeof input.tech_id === "string" ? input.tech_id : "", tech_name: clip(input.tech_name, 80) } };
   }
   if (kind === "part") {
     if (!part) return { problem: "Pick the part from the list." };

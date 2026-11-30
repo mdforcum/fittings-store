@@ -28,6 +28,7 @@ import { recorded } from "@/lib/staff-record";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isAdmin, sameOrigin } from "@/lib/auth";
 import { currentDealer } from "@/lib/dealer-session";
+import { agreementLocked } from "@/lib/terms-server";
 import { T, adminDb, json } from "@/lib/server";
 import { parseSpaceMap } from "@/lib/spacemap";
 import {
@@ -71,7 +72,9 @@ type Actor = { kind: "admin" | "dealer"; by: string; dealerId: string | null };
 async function actorFor(db: SupabaseClient, scope: unknown): Promise<Actor | null> {
   if (scope === "dealer") {
     const s = await currentDealer(db);
-    return s ? { kind: "dealer", by: s.user.email, dealerId: s.dealer.id } : null;
+    // A dealer whose agreement isn't accepted yet can't use the dealer tools.
+    if (!s || (await agreementLocked(db, s.dealer.id))) return null;
+    return { kind: "dealer", by: s.user.email, dealerId: s.dealer.id };
   }
   return (await isAdmin()) ? { kind: "admin", by: "Backroad Iron back office", dealerId: null } : null;
 }

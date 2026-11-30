@@ -2,15 +2,16 @@
 // Iron writes and publishes each version; the words come from its attorney
 // and none are supplied here. A published version is kept as written. A
 // dealer's owner accepts the dealer agreement for the dealership; each person
-// with a login says they have read the staff notice. Nothing is locked by
-// these yet: the dealer page asks, it doesn't block.
+// with a login says they have read the staff notice. Until an owner accepts
+// the newest dealer agreement, the dealer page does nothing else (a decision
+// of Nov 30, 2026); the staff notice asks and doesn't block.
 
 export type TermsKind = "dealer_agreement" | "staff_notice";
 export const TERMS_KINDS: TermsKind[] = ["dealer_agreement", "staff_notice"];
 export const KIND_WORDS: Record<TermsKind, string> = { dealer_agreement: "Dealer agreement", staff_notice: "Staff notice" };
 /** Who is asked, in plain words, for the back office. */
 export const KIND_WHO: Record<TermsKind, string> = {
-  dealer_agreement: "A dealership's owner accepts it for the dealership.",
+  dealer_agreement: "A dealership's owner accepts it for the dealership. Until one does, that dealer's page is locked.",
   staff_notice: "Each person with a dealer login says they have read it.",
 };
 export const TERMS_NOT_SET_UP = "Agreements aren't switched on yet.";

@@ -70,7 +70,7 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
   const badPrice = cart.find((l) => l.price_cents < 0);
   const shopRate = pos.charges.labor_rate_cents;
   /** A charge as the server will price it: labor at the shop's rate unless a manager typed another. */
-  const priced = (c: Charge): ChargeLine => ({ kind: c.kind, description: c.description, qty: Number(c.qty) || 0, price_cents: c.kind === "labor" && !(me.manager && c.price.trim()) ? shopRate : (parseMoney(c.price) ?? 0), taxable: c.kind === "labor" ? pos.charges.tax_labor : c.taxable, no_charge: me.manager && c.no_charge });
+  const priced = (c: Charge): ChargeLine => ({ kind: c.kind, description: c.description, qty: Number(c.qty) || 0, price_cents: c.kind === "labor" && !(me.manager && c.price.trim()) ? shopRate : (parseMoney(c.price) ?? 0), taxable: c.kind === "labor" ? false : c.taxable, no_charge: me.manager && c.no_charge });
   const sum = saleTotals(cart.filter((l) => l.price_cents >= 0), charges.map(priced), taxed, rate?.rate ?? null);
 
   function newCharge(kind: "labor" | "other") {
@@ -354,7 +354,7 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
               </label>
             </>
           )}
-          {chargeForm.kind === "labor" && <p className="hint">{pos.charges.tax_labor ? "Sales tax is figured on labor, as the shop's Service settings say." : "No sales tax on labor, as the shop's Service settings say."}</p>}
+          {chargeForm.kind === "labor" && <p className="hint">No sales tax is added to labor.</p>}
           {me.manager && (
             <label className="pos-check">
               <input type="checkbox" checked={chargeForm.no_charge} onChange={(e) => setChargeForm({ ...chargeForm, no_charge: e.target.checked })} />

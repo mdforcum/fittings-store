@@ -10,7 +10,7 @@ import { isTestShop } from "@/lib/test-shop";
 import { runEquipment } from "@/lib/equipment-server";
 import { requestsWaiting } from "@/lib/service-requests-server";
 import { jobsToBill, runService } from "@/lib/service-server";
-import { acceptTerms, dealerTerms, type DealerTerms } from "@/lib/terms-server";
+import { LOCKED_MESSAGE, acceptTerms, agreementLocked, dealerTerms, type DealerTerms } from "@/lib/terms-server";
 import { ELSEWHERE } from "@/lib/putaway";
 import { drawersToCheck, pendingOversells, runPos } from "@/lib/pos-server";
 import type { Oversell } from "@/lib/pos";
@@ -785,12 +785,6 @@ async function run(action: string, a: Payload, db: SupabaseClient, s: DealerSess
   if (action.startsWith("equip.")) return runEquipment(db, s, action, a, { log: (act, extra) => logEvent(db, s, act, extra) });
 
   // Service: work orders for this dealer's shop (lib/service-server.ts) ------------------
-  if (action === "terms.accept") {
-    const r = await acceptTerms(db, s, a);
-    if (!r.ok) return json({ ok: false, message: r.message }, r.status);
-    await logEvent(db, s, "terms_accepted", { detail: { kind: a.kind, version: a.version } });
-    return json({ ok: true, result: {} });
-  }
   if (action.startsWith("service.")) return runService(db, s, action, a, { log: (act, extra) => logEvent(db, s, act, extra) });
 
   // The dealer's own shelf map: the aisles, shelves and bins in its shops ----------------
@@ -1078,6 +1072,15 @@ export async function POST(req: Request) {
 
   const s = await currentDealer(db);
   if (!s) return json({ ok: false, message: "Please sign in again." }, 401);
+
+  // Nothing else works until an owner accepts the dealer agreement.
+  if (action === "terms.accept") {
+    const r = await acceptTerms(db, s, a);
+    if (!r.ok) return json({ ok: false, message: r.message }, r.status);
+    await logEvent(db, s, "terms_accepted", { detail: { kind: a.kind, version: a.version } });
+    return json({ ok: true, result: {} });
+  }
+  if (await agreementLocked(db, s.dealer.id)) return json({ ok: false, message: LOCKED_MESSAGE, locked: true }, 423);
 
   if (action === "ship") {
     if (!isId(a.order_id) || !isId(a.location_id)) return json({ ok: false, message: "Pick the order." }, 400);

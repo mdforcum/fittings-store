@@ -10,12 +10,16 @@ type Payload = Record<string, unknown>;
 /** What a dealer's person is asked to read: the newest version of each, when they (or, for the agreement, the dealership) haven't accepted it. */
 export type DealerTerms = {
   ready: boolean;
+  /** True while the newest dealer agreement is published and no owner of the dealership has accepted it: the dealer page does nothing else until one does. */
+  locked: boolean;
   /** For an owner: the newest dealer agreement, unless an owner of the dealership has accepted it. */
   agreement: Terms | null;
   /** The newest staff notice, unless this person has said they read it. */
   notice: Terms | null;
 };
-export const NO_DEALER_TERMS: DealerTerms = { ready: false, agreement: null, notice: null };
+export const NO_DEALER_TERMS: DealerTerms = { ready: false, locked: false, agreement: null, notice: null };
+/** What the dealer page says to anyone but an owner while it is locked. */
+export const LOCKED_MESSAGE = "The dealer page opens once an owner of your dealership accepts the dealer agreement. Ask your owner to sign in and accept it.";
 
 export async function dealerTerms(db: SupabaseClient, s: DealerSession): Promise<DealerTerms> {
   const tr = await db.from("fittings_terms").select("*").not("published_at", "is", null).order("version", { ascending: false }).limit(50);
@@ -29,7 +33,22 @@ export async function dealerTerms(db: SupabaseClient, s: DealerSession): Promise
   const got = (ar.data ?? []) as Array<{ terms_id: number; user_id: string; as_owner: boolean }>;
   const dealershipAccepted = !!agreement && got.some((a) => Number(a.terms_id) === agreement.id && a.as_owner);
   const iRead = !!notice && got.some((a) => Number(a.terms_id) === notice.id && a.user_id === s.user.id);
-  return { ready: true, agreement: s.user.owner && agreement && !dealershipAccepted ? agreement : null, notice: notice && !iRead ? notice : null };
+  const locked = !!agreement && !dealershipAccepted;
+  return { ready: true, locked, agreement: s.user.owner && locked ? agreement : null, notice: notice && !iRead ? notice : null };
+}
+
+/**
+ * True when the dealer can't use the dealer page yet: the newest dealer
+ * agreement is published and no owner of the dealership has accepted it.
+ * False before supabase/add-terms.sql has run, or when nothing is published.
+ */
+export async function agreementLocked(db: SupabaseClient, dealerId: string): Promise<boolean> {
+  const tr = await db.from("fittings_terms").select("id").eq("kind", "dealer_agreement").not("published_at", "is", null).order("version", { ascending: false }).limit(1);
+  if (tr.error || !tr.data?.length) return false;
+  const id = Number((tr.data[0] as { id: number }).id);
+  const ar = await db.from("fittings_terms_accepted").select("terms_id").eq("dealer_id", dealerId).eq("terms_id", id).eq("as_owner", true).limit(1);
+  if (ar.error) return false;
+  return !ar.data?.length;
 }
 
 export async function acceptTerms(db: SupabaseClient, s: DealerSession, a: Payload): Promise<{ ok: true } | { ok: false; message: string; status: number }> {

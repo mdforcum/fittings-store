@@ -1,10 +1,66 @@
 "use client";
-// The dealer agreement and the staff notice on the dealer page: shown to the
-// people asked to read them, until they do. An owner accepts the agreement
-// for the dealership; each person says they have read the notice. It asks;
-// it doesn't lock anything.
+// The dealer agreement and the staff notice on the dealer page. Until an owner
+// accepts the newest dealer agreement, the page shows only AgreementGate: the
+// agreement for an owner to read and accept, or for anyone else a note to ask
+// their owner. Each person says they have read the staff notice; that asks
+// and doesn't lock anything.
 import { useState } from "react";
 import { KIND_WORDS, versionText, type Terms } from "@/lib/terms";
+
+export function AgreementGate({ agreement, dealerName, supportEmail, call, onDone }: { agreement: Terms | null; dealerName: string; supportEmail: string; call: Call; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const help = supportEmail ? (
+    <p>
+      Questions? Email <a href={`mailto:${supportEmail}`}>{supportEmail}</a>.
+    </p>
+  ) : null;
+  if (!agreement)
+    return (
+      <section className="po-terms" aria-label="Dealer agreement">
+        <p>
+          <strong>The dealer page opens once an owner of {dealerName} accepts the dealer agreement.</strong> Ask your owner to sign in and accept it. After that, reload this page.
+        </p>
+        <button type="button" className="btn" onClick={onDone}>
+          Check again
+        </button>
+        {help}
+      </section>
+    );
+  async function accept() {
+    if (!agreement) return;
+    setBusy(true);
+    const r = await call({ action: "terms.accept", kind: agreement.kind, version: agreement.version });
+    setBusy(false);
+    if (!r.ok) return setProblem(r.message ?? "That didn't save. Try again.");
+    onDone();
+  }
+  return (
+    <section className="po-terms" aria-label="Dealer agreement">
+      <p>
+        <strong>Please read and accept the dealer agreement for {dealerName}</strong> ({versionText(agreement)}). The dealer page opens once you do.
+        {agreement.summary ? ` ${agreement.summary}` : ""}
+      </p>
+      <div className="terms-read">
+        <h2>{agreement.title}</h2>
+        <p className="terms-text">{agreement.body}</p>
+      </div>
+      {problem && (
+        <p className="err" role="alert">
+          {problem}
+        </p>
+      )}
+      <p>Your name, the version and the time are kept on the record.</p>
+      <button type="button" className="btn" disabled={busy} onClick={() => void accept()}>
+        {busy ? "Saving…" : `I accept this for ${dealerName}`}
+      </button>
+      <button type="button" className="btn ghost" onClick={() => window.print()}>
+        Print it
+      </button>
+      {help}
+    </section>
+  );
+}
 
 type Reply = { ok: boolean; message?: string; result?: Record<string, unknown> };
 type Call = (body: Record<string, unknown>) => Promise<Reply>;

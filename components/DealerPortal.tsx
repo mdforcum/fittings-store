@@ -18,7 +18,7 @@ import { KIND_LABEL, monthName, monthOf, totals, type SettlementRow } from "@/li
 import SpaceMapper from "./admin/SpaceMapper";
 import { Toast, type ToastState } from "./ui";
 import { TEST_SHOP_NOTICE } from "@/lib/test-shop";
-import DealerTerms from "./DealerTerms";
+import DealerTerms, { AgreementGate } from "./DealerTerms";
 import DealerEquipment from "./DealerEquipment";
 import DealerService from "./DealerService";
 
@@ -667,6 +667,27 @@ export default function DealerPortal() {
     setState("out");
   };
 
+  // Until an owner accepts the dealer agreement, the page shows only that.
+  if (data.terms?.locked) {
+    return (
+      <main className="wrap portal" ref={page}>
+        <header className="po-top">
+          <div>
+            <p className="eyebrow">Dealer agreement</p>
+            <h1>{data.dealer.name}</h1>
+            <p className="hint po-who">Signed in as {data.me.name}.</p>
+          </div>
+          <div className="po-top-actions">
+            <button type="button" className="btn ghost" onClick={() => void signOut()}>
+              Sign out
+            </button>
+          </div>
+        </header>
+        <AgreementGate agreement={data.terms.agreement} dealerName={data.dealer.name} supportEmail={data.support_email} call={call} onDone={() => void load()} />
+      </main>
+    );
+  }
+
   return (
     <>
     <main className="wrap portal" ref={page}>
@@ -721,7 +742,7 @@ export default function DealerPortal() {
           </button>
         </div>
       </header>
-      {data.terms?.ready && <DealerTerms agreement={data.terms.agreement} notice={data.terms.notice} dealerName={data.dealer.name} call={call} onDone={() => void load()} />}
+      {data.terms?.ready && <DealerTerms agreement={null} notice={data.terms.notice} dealerName={data.dealer.name} call={call} onDone={() => void load()} />}
       <nav className="po-tabs" aria-label="Views">
         {(
           [

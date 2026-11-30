@@ -244,8 +244,7 @@ the parts and any other charges, the customer's OK, and the bill.
   still on it, ready to fix and bill again.
 - **Who can do what.** Anyone signed in writes up jobs, adds lines at the shop's
   labor rate and the list price, moves a job along, writes down the OK and bills
-  it. A manager sets the labor rate and whether labor is taxed (Service
-  settings), changes a rate or price on a line, marks a line as not charged,
+  it. A manager sets the labor rate (Service settings), changes a rate or price on a line, marks a line as not charged,
   cancels a job, opens a closed one again, and voids an invoice.
 - **Repair history.** A customer's record on the Counter tab lists their work
   orders with the machine, the hours, what was wrong and what was done.
@@ -405,16 +404,23 @@ attorney; the site supplies none.**
 - **Who is asked.** The dealer agreement: a dealership's owner accepts it for
   the dealership; once any owner has accepted the newest version, the
   dealership isn't asked again. The staff notice: each person with a dealer
-  login says they have read it. The dealer page shows a notice above the tabs
-  with *Read it*, the words, and *I accept this for (dealership)* or *I have
-  read this*.
+  login says they have read it. The notice shows above the tabs with *Read
+  it*, the words, and *I have read this*.
 - **The record.** Each acceptance keeps the version, the person's name and
   email, whether they accepted as an owner, and the database's time; it is kept
   as written. A newer version published while someone is reading has to be read
   before it can be accepted. The back office lists, per dealer, who accepted the
   newest agreement and how many logins read the newest notice.
-- **Nothing is locked yet.** The dealer page asks; it doesn't block. Requiring
-  acceptance before using the site is a later decision.
+- **The dealer agreement locks the dealer page.** While the newest dealer
+  agreement is published and no owner of the dealership has accepted it, the
+  dealer page shows only the agreement: an owner reads it and taps *I accept
+  this for (dealership)*; anyone else is told to ask their owner. The server
+  refuses every other dealer action, photo upload, shelf map and bin label
+  page until then (status 423). Publishing a new version locks every dealer
+  again until their owner accepts it, and a dealer with no owner login can't
+  accept, so make someone an owner first. The staff notice asks and doesn't
+  block. Nothing locks before `supabase/add-terms.sql` has run, or while
+  nothing is published.
 
 ## Environment variables
 
@@ -510,7 +516,7 @@ and everything else are reachable only with the secret key.
   - **Voids** are a manager's: the parts go back on the shelf, the money is written as handed back, and the sale stays on the record marked void with the reason.
   - **Report** for any run of days up to a year: sales, parts before tax, sales with tax, no-tax sales by reason, tax charged, what went on accounts, money taken by kind (and how much of it was paid on account), voided sales, and who owes split by how late.
   - **Who can do what.** Workers ring sales, add customers and take payments. Managers also change prices, void, set accounts and tax setups, enter rates and change settings. Every sale, payment, void, rate and settings change goes on the dealer's activity record; sales, payments and rates are kept as written in the database.
-  - **Labor and other charges** (`supabase/add-pos-charges.sql`). *Add labor* and *Add another charge* put lines on a sale that are not parts: an hour of work, shop supplies, a part not in the catalog, work sent out. A sale can be all charges. Nothing comes off a shelf for them, and voiding has nothing to put back. They follow a work order's rules: labor goes on at the shop's rate from Service settings (only a manager types another rate or waives a charge), labor is taxed as that setting says, and another charge is taxed only when its box is ticked. Parts are always taxed; the receipt and report say what the tax was figured on. Until the SQL has run the buttons don't show.
+  - **Labor and other charges** (`supabase/add-pos-charges.sql`). *Add labor* and *Add another charge* put lines on a sale that are not parts: an hour of work, shop supplies, a part not in the catalog, work sent out. A sale can be all charges. Nothing comes off a shelf for them, and voiding has nothing to put back. They follow a work order's rules: labor goes on at the shop's rate from Service settings (only a manager types another rate or waives a charge), labor never has sales tax added, and another charge is taxed only when its box is ticked. Parts are always taxed; the receipt and report say what the tax was figured on. Until the SQL has run the buttons don't show.
   - **Cash drawers** (`supabase/add-pos-drawers.sql`). On the Counter's **Cash drawer** screen a person opens a drawer with a counted starting amount. Cash from sales and payments on account goes into the taker's own open drawer; if they have none and the shop has exactly one open, into that one; otherwise into none. Cash handed back on a void comes out the same way. Cash can be put in, paid out, or moved to the safe, each with a reason; more than the drawer should hold can't be taken out. The screen always shows what should be in the drawer. To close, the person counts (a total, or by bills and coins) and the page shows over or short; a count that is off needs a note. A manager then marks each close as checked, and Home shows managers how many are waiting. A person works their own drawer; a manager can work anyone's. Under Counter settings a dealer can require an open drawer before cash is taken. Opens, cash moves, closes and checks go on the activity record, and the drawer rows are kept as written. Rules are in `lib/pos-drawers.ts`.
   - **Statements.** A customer's page has **Statement to print**: every invoice still owed, its due day and how late it is, what has been paid, the total split by how late, the customer's terms and the dealer's note. **Statements for everyone who owes** prints one page per customer. Nothing is emailed yet.
   - **Fuller customer records** (`supabase/add-pos-customer-records.sql`). A customer's page now holds:

@@ -767,7 +767,8 @@ try {
       for (const p of a.p_payments) db.fittings_pos_payments.push({ id: Math.max(0, ...db.fittings_pos_payments.map((x) => x.id)) + 1, dealer_id: a.p_dealer, sale_id: id, kind: p.kind, amount_cents: p.amount_cents, ref: p.ref ?? "", on_account: false, taken_by: a.p_by, taken_by_name: a.p_by_name, drawer_id: null, created_at: NOW() });
       return { id, subtotal_cents: sub, tax_cents: tax, tax_rate: rate, total_cents: total, paid_cents: paid, owed_cents: total - paid, due_on: null, oversold: [] };
     };
-    db.fittings_private_config.push({ key: `service:${MCD}`, value: { labor_rate_cents: 9500, tax_labor: false }, updated_at: NOW() });
+    db.fittings_private_config.push({ key: `service:${MCD}`, value: { labor_rate_cents: 9500, tax_labor: true }, updated_at: NOW() });
+    // (Saved before labor tax was taken out: the old switch is ignored.)
     await openCounter(S);
     t = await pos(S);
     check("once switched on, a new sale offers labor and another charge", t.includes("Add labor") && t.includes("Add another charge") && t.includes("Find a part to start the sale, or add labor or another charge."), t.slice(0, 400));
@@ -775,7 +776,7 @@ try {
     await scan(S, "OR-5");
     await clickText("Add labor", S); await sleep(300);
     t = await pos(S);
-    check("the labor form says the shop rate and that labor has no sales tax here", t.includes("Rate for an hour, in dollars (blank: the shop rate, $95.00)") && t.includes("No sales tax on labor, as the shop's Service settings say."), t.slice(-600));
+    check("the labor form says the shop rate and that labor never has sales tax", t.includes("Rate for an hour, in dollars (blank: the shop rate, $95.00)") && t.includes("No sales tax is added to labor."), t.slice(-600));
     await clickText("Add this labor", S); await sleep(200);
     check("labor needs to say what the work was", (await pos(S)).includes("Say what the work was."));
     await byLabel(S, "What was the work?", "Hook up a trailer plug"); await byLabel(S, "Hours", "1.5");

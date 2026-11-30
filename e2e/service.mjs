@@ -514,7 +514,7 @@ try {
   check("a rate that isn't a number is refused in plain words", (await sv(S)).includes("Type what an hour of labor is billed at, in dollars, like 95."));
   await byLabel(S, "What an hour of labor is billed at", "95");
   await clickText("Save service settings", S); await sleep(800);
-  check("the manager sets the labor rate", config(`service:${MCD}`)?.labor_rate_cents === 9500 && config(`service:${MCD}`)?.tax_labor === false && (await sv(S)).includes("Service settings saved.") && events("service_settings").length === 1, JSON.stringify(config(`service:${MCD}`)));
+  check("the manager sets the labor rate", config(`service:${MCD}`)?.labor_rate_cents === 9500 && config(`service:${MCD}`)?.tax_labor === false && (await sv(S)).includes("Service settings saved.") && (await sv(S)).includes("Labor never has sales tax added.") && !(await sv(S)).includes("Figure sales tax on labor") && events("service_settings").length === 1, JSON.stringify(config(`service:${MCD}`)));
 
   await openSv(K); await clickText("Open", K); await sleep(700);
   await clickText("Add labor", K); await sleep(300);

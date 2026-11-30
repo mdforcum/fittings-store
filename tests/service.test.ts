@@ -7,7 +7,7 @@ import {
 } from "../lib/service.ts";
 
 const line = (o: Partial<ServiceLine>): ServiceLine => ({ id: 1, order_id: 1, kind: "labor", description: "x", product_id: null, part_number: "", qty: 1, price_cents: 0, amount_cents: 0, taxable: false, no_charge: false, pulled: false, tech_name: "", added_by: "", created_at: "", removed: false, removed_by: "", ...o });
-const shop = { labor_rate_cents: 9500, tax_labor: false, print_note: "", clock_round_minutes: 6 as const };
+const shop = { labor_rate_cents: 9500, tax_labor: false as const, print_note: "", clock_round_minutes: 6 as const };
 
 test("a work order number carries the shop's code and a W", () => {
   assert.equal(workOrderNumber("MCD", 12), "MCD-W00012");
@@ -80,8 +80,10 @@ test("a worker's labor goes on at the shop's rate; a manager can change it", () 
   const w = lineFor({ kind: "labor", description: " Replace pump seal ", qty: "2.5", price: "1", no_charge: true, tech_id: "t", tech_name: "Kim" }, { manager: false }, shop, null);
   assert.ok("line" in w);
   assert.deepEqual(w.line, { kind: "labor", description: "Replace pump seal", qty: 2.5, price_cents: 9500, taxable: false, no_charge: false, tech_id: "t", tech_name: "Kim" });
-  const m = lineFor({ kind: "labor", description: "Road call", qty: "1", price: "125" }, { manager: true }, { ...shop, tax_labor: true }, null);
-  assert.ok("line" in m && m.line.price_cents === 12500 && m.line.taxable === true);
+  const m = lineFor({ kind: "labor", description: "Road call", qty: "1", price: "125" }, { manager: true }, shop, null);
+  // Labor never has sales tax added, even from settings saved before that was decided.
+  assert.ok("line" in m && m.line.price_cents === 12500 && m.line.taxable === false);
+  assert.equal(readServiceSettings({ labor_rate_cents: 9500, tax_labor: true }).tax_labor, false);
   const none = lineFor({ kind: "labor", description: "x", qty: "1" }, { manager: false }, SERVICE_DEFAULTS, null);
   assert.ok("problem" in none && none.problem === NO_LABOR_RATE);
   // No rate is needed for work that isn't charged.
@@ -119,7 +121,7 @@ test("another charge needs to say what it is and what it costs", () => {
 
 test("settings read safely", () => {
   assert.deepEqual(readServiceSettings(null), SERVICE_DEFAULTS);
-  assert.deepEqual(readServiceSettings({ labor_rate_cents: 9500, tax_labor: true }), { labor_rate_cents: 9500, tax_labor: true, print_note: "", clock_round_minutes: 6 });
+  assert.deepEqual(readServiceSettings({ labor_rate_cents: 9500, tax_labor: true }), { labor_rate_cents: 9500, tax_labor: false, print_note: "", clock_round_minutes: 6 });
   assert.equal(readServiceSettings({ print_note: "Estimates are good for 30 days." }).print_note, "Estimates are good for 30 days.");
   assert.equal(readServiceSettings({ print_note: "x".repeat(5000) }).print_note.length, PRINT_NOTE_MAX);
   assert.equal(readServiceSettings({ print_note: 7 }).print_note, "");

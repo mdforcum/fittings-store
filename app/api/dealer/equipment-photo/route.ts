@@ -9,6 +9,7 @@ import { EQUIPMENT_NOT_SET_UP, MAX_PHOTOS, equipmentProblem, readUnit } from "@/
 import { loadEquipment } from "@/lib/equipment-server";
 import { stripJpegMeta } from "@/lib/photo-clean";
 import { T, adminDb, json } from "@/lib/server";
+import { LOCKED_MESSAGE, agreementLocked } from "@/lib/terms-server";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,7 @@ export async function POST(req: Request) {
   const db = adminDb();
   const s = await currentDealer(db);
   if (!s) return json({ ok: false, message: "Please sign in again." }, 401);
+  if (await agreementLocked(db, s.dealer.id)) return json({ ok: false, message: LOCKED_MESSAGE }, 423);
 
   const id = new URL(req.url).searchParams.get("id") ?? "";
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim();

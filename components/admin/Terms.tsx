@@ -22,7 +22,7 @@ export default function Terms({ data, act, say }: { data: AdminData; act: Act; s
         </div>
       </div>
       <p className="hint">
-        Write each version with your attorney&apos;s words; nothing is filled in for you. Once published, a version is kept exactly as it was published, and dealers are asked to accept it on their dealer page. Nothing is locked if they don&apos;t, yet.
+        Write each version with your attorney&apos;s words; nothing is filled in for you. Once published, a version is kept exactly as it was published, and dealers are asked to accept it on their dealer page. A dealer&apos;s page is locked until an owner of that dealership accepts the newest dealer agreement, so publishing a new version locks every dealer until their owner accepts it. A dealer with no owner login can&apos;t accept it: make someone an owner first. The staff notice doesn&apos;t lock anything.
       </p>
       {TERMS_KINDS.map((k) => (
         <Kind key={k} kind={k} data={data} act={act} say={say} />
@@ -87,7 +87,7 @@ function Kind({ kind, data, act, say }: { kind: TermsKind; data: AdminData; act:
         {confirm && (
           <div className="panel">
             <p>
-              Once published, version {(live?.version ?? 0) + 1} can never be changed or taken back, and {kind === "dealer_agreement" ? "every dealer's owner" : "everyone with a dealer login"} is asked to accept it. Has your attorney approved these exact words?
+              Once published, version {(live?.version ?? 0) + 1} can never be changed or taken back, and {kind === "dealer_agreement" ? "every dealer's page locks until an owner of that dealership accepts it" : "everyone with a dealer login is asked to read it"}. Has your attorney approved these exact words?
             </p>
             <div className="inline">
               <button type="button" className="btn" onClick={() => void run("terms.publish", {}, "Published.")}>
