@@ -105,6 +105,9 @@ try {
     return { status: r.status, body: await r.json().catch(() => ({})) };
   });
   const isTest = first.body?.data?.dealer?.test === true && (await body(M)).includes(TEST_SHOP_NOTICE);
+  // The dealer agreement and staff notice (supabase/add-terms.sql): the page data says whether anything is asked.
+  const terms = first.body?.data?.terms;
+  check("the dealer page knows whether any agreement is waiting", typeof terms?.ready === "boolean", JSON.stringify(terms ?? {}).slice(0, 200));
   // Nothing below runs anywhere but a test shop.
   if (!check("this is a test shop, and the page says so", isTest, JSON.stringify(first.body?.data?.dealer ?? first.body).slice(0, 200))) throw new Error("stop");
   await shot(M, "manager-home");

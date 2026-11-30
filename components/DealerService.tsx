@@ -19,11 +19,12 @@ import { ListingSettings, Requests } from "./DealerServiceRequests";
 import Receipt from "./pos/Receipt";
 import ServiceClock, { OnTheClock } from "./ServiceClock";
 import ServicePaper, { type PaperCopy } from "./ServicePaper";
+import ServiceReport from "./ServiceReport";
 
 type Reply = { ok: boolean; message?: string; result?: Record<string, unknown> };
 type Call = (body: Record<string, unknown>) => Promise<Reply>;
 type Say = (text: string, bad?: boolean) => void;
-type Screen = "shop" | "requests" | "finished" | "settings";
+type Screen = "shop" | "requests" | "finished" | "report" | "settings";
 
 const dayText = (day: string | null) => (day ? new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "");
 const whenText = (iso: string) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
@@ -172,7 +173,7 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
                 ["shop", `In the shop (${inShop.length})`],
                 ...(svc.requests.ready ? ([["requests", `Requests (${asking})`]] as Array<[Screen, string]>) : []),
                 ["finished", `Finished (${finished.length})`],
-                ...(manager ? ([["settings", "Service settings"]] as Array<[Screen, string]>) : []),
+                ...(manager ? ([["report", "Report"], ["settings", "Service settings"]] as Array<[Screen, string]>) : []),
               ] as Array<[Screen, string]>
             ).map(([k, label]) => (
               <button key={k} type="button" className="tab" aria-current={screen === k ? "page" : undefined} onClick={() => setScreen(k)}>
@@ -180,7 +181,9 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
               </button>
             ))}
           </nav>
-          {screen === "settings" && manager ? (
+          {screen === "report" && manager ? (
+            <ServiceReport today={svc.today} call={call} />
+          ) : screen === "settings" && manager ? (
             <>
               <Settings svc={svc} call={call} onData={take} say={say} />
               <ListingSettings svc={svc} call={call} onData={take} say={say} />

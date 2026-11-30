@@ -11,12 +11,13 @@
 // Works before the SQL has run: the page then says service isn't switched on.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DealerSession } from "./dealer-session";
-import { EXEMPT_REASONS, NO_RATE, dayIn, paymentProblem, posKey, rateOn, readCustomer, readRates, readSettings, saleNumber, type ExemptReason, type PayKind, type Payment } from "./pos";
+import { EXEMPT_REASONS, NO_RATE, dayIn, readLine, paymentProblem, posKey, rateOn, readCustomer, readRates, readSettings, saleNumber, type ExemptReason, type PayKind, type Payment } from "./pos";
 import { NEEDS_DRAWER } from "./pos-drawers";
 import {
   APPROVAL_WAYS, MANAGERS_ONLY, NO_LABOR_RATE, PRINT_NOTE_MAX, RATE_MAX_CENTS, SERVICE_NOT_SET_UP, lineFor, machineName, nextStatuses, orderRow, orderTotals, readOrder, readServiceLine, readServiceSettings, serviceKey, serviceProblem, workOrderNumber,
   type ApprovalWay, type LineInput, type OrderEvent, type OrderStatus, type ServiceLine, type ServiceSettings, type WorkOrder,
 } from "./service";
+import { serviceReport } from "./service-report";
 import { CLOCK_NOT_SET_UP, ROUND_STEPS, clockProblem, readStretch, zonedToIso, type ClockStretch, type RoundStep } from "./service-clock";
 import { NO_REQUESTS, loadRequests, runServiceRequests, type RequestsData } from "./service-requests-server";
 import { getConfig, json, setConfig } from "./server";
@@ -168,6 +169,25 @@ export async function runService(db: SupabaseClient, s: DealerSession, action: s
     const noteOnly = printNote !== data.settings.print_note && rate === data.settings.labor_rate_cents && value.tax_labor === data.settings.tax_labor;
     await h.log("service_settings", { detail: { labor_rate_cents: rate, tax_labor: value.tax_labor, ...(noteOnly ? { note_only: true } : {}), ...(step !== data.settings.clock_round_minutes ? { clock_round_minutes: step } : {}) } });
     return json({ ok: true, result: await fresh() });
+  }
+
+  if (action === "service.report") {
+    if (!manager) return bad(MANAGERS_ONLY, 403);
+    const okDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`));
+    const from = okDay(a.from) ? (a.from as string) : `${data.today.slice(0, 8)}01`;
+    const to = okDay(a.to) ? (a.to as string) : data.today;
+    if (from > to) return bad("The first day has to come before the last.");
+    if (Date.parse(to) - Date.parse(from) > 400 * 86400000) return bad("Pick a stretch of a year or less.");
+    const sr = await db.from("fittings_pos_sales").select("id, sold_on, voided_at, work_order_id, lines, tax_cents, total_cents, subtotal_cents").eq("dealer_id", dealerId).not("work_order_id", "is", null).gte("sold_on", from).lte("sold_on", to).limit(5000);
+    if (sr.error) return bad("The report could not be loaded. Try again.", 500);
+    const sales = ((sr.data ?? []) as Payload[]).map((x) => ({
+      id: Number(x.id), sold_on: String(x.sold_on ?? ""), voided: !!x.voided_at, work_order_id: x.work_order_id == null ? null : Number(x.work_order_id),
+      lines: (Array.isArray(x.lines) ? (x.lines as Payload[]) : []).map(readLine), tax_cents: Number(x.tax_cents ?? 0), total_cents: Number(x.total_cents ?? 0), subtotal_cents: Number(x.subtotal_cents ?? 0),
+    }));
+    const ids = [...new Set(sales.map((x) => x.work_order_id).filter((x): x is number => x !== null))];
+    const jr = ids.length ? await db.from("fittings_service_orders").select("id, created_at, done_at, approved_cents").eq("dealer_id", dealerId).in("id", ids).limit(5000) : { data: [] };
+    const jobs = ((jr.data ?? []) as Payload[]).map((j) => ({ id: Number(j.id), created_at: String(j.created_at ?? ""), done_at: (j.done_at as string | null) ?? null, approved_cents: j.approved_cents == null ? null : Number(j.approved_cents) }));
+    return json({ ok: true, result: { report: serviceReport(sales, jobs, from, to) } });
   }
 
   if (action === "service.history") {

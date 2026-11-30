@@ -286,6 +286,14 @@ the parts and any other charges, the customer's OK, and the bill.
   changed; taking its labor line off the job frees it to be fixed and added
   again. Until the SQL has run the clock doesn't show.
 
+- **The service report.** A manager's *Report* screen in the Service tab picks
+  a first and last day (the month so far to start, a year at most) and reads
+  the invoices billed from jobs in those days, leaving out voided ones: how many
+  jobs, what labor, parts, other charges and sales tax came to, labor hours by
+  tech (with no-charge hours apart), how many days the middle and the longest
+  job took from write-up to done, and how many jobs billed for more than the
+  customer's written-down OK. It prints. It needs no SQL of its own.
+
 Not built yet: warranty claims.
 
 ## The Service page: a directory of repair shops (`supabase/add-service-shops.sql`)

@@ -911,6 +911,22 @@ try {
     await clickText("Show the last 60", S); await sleep(700);
     t2 = await text(S);
     check("the clock is on the dealer's record in plain words", t2.includes("Kim clocked on a work order") && t2.includes("Doc clocked Kim off a work order") && t2.includes("Doc changed Kim's clocked time: Forgot to clock on") && t2.includes("Doc added clocked time to a work order as labor"), t2.slice(0, 600));
+    // The service report: billed jobs, not voided, over the days picked.
+    const billed = db.fittings_pos_sales.filter((x) => x.work_order_id && !x.voided_at);
+    const days = billed.map((x) => x.sold_on).sort();
+    r2 = await post(K, { action: "service.report" });
+    check("a worker can't see the service report", r2.status === 403);
+    r2 = await post(S, { action: "service.report", from: "2026-05-02", to: "2026-05-01" });
+    check("the report refuses days in the wrong order", r2.status === 400 && r2.body.message === "The first day has to come before the last.");
+    r2 = await post(S, { action: "service.report", from: days[0], to: days.at(-1) });
+    const rep = r2.body.result?.report;
+    check("the report counts every billed job that wasn't voided", r2.status === 200 && rep.jobs === billed.length && rep.total_cents === billed.reduce((n, x) => n + x.total_cents, 0) && rep.tax_cents === billed.reduce((n, x) => n + x.tax_cents, 0), JSON.stringify(rep));
+    check("and its pieces add up to the whole", rep.labor_cents + rep.parts_cents + rep.other_cents + rep.tax_cents === rep.total_cents, JSON.stringify(rep));
+    await openSv(S); await clickText("Report", S); await sleep(900);
+    t2 = await sv(S);
+    check("a manager sees the report for the month so far", t2.includes("Service report") && t2.includes("jobs billed and not voided") && (t2.includes("Jobs billed") || t2.includes("No jobs were billed in these days.")), t2.slice(0, 400));
+    await openSv(K);
+    check("a worker has no Report screen", await K.evaluate(() => ![...document.querySelectorAll(".sv button")].some((b) => b.innerText.trim() === "Report")));
   }
 } catch (e) { console.log("ERROR", e); failed++; }
 finally {
