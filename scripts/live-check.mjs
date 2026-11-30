@@ -1,15 +1,17 @@
 // Signs in to the live site as the test shop and uses the counter the way a
 // dealer would: rings up one part for cash, voids the sale, saves a customer
 // record, runs one practice unit through equipment (photo, hold, sold, back in
-// stock), and checks what a worker can and can't see.
+// stock), takes one practice work order from estimate to bill and back, and
+// checks what a worker can and can't see.
 //
 //   E2E_PASSWORD_FILE=<file> node scripts/live-check.mjs
 //
 // It only ever acts inside a dealer marked as a test shop
 // (supabase/add-test-shops.sql): if the page doesn't say so after sign-in, it
 // stops before touching anything. Each run leaves one voided sale on the test
-// shop's record and puts the part back on its shelf. The practice unit is the
-// same one every run; a test shop's units never show to the public.
+// shop's record, one voided invoice and one cancelled work order, and puts the
+// part back on its shelf. The practice unit is the same one every run; a test
+// shop's units never show to the public.
 //
 // Settings (environment):
 //   LIVE_URL             the site to check (default https://shop.backroadiron.com)
@@ -219,6 +221,54 @@ try {
       });
       check("the Equipment tab lists the unit with its photo", (await body(M)).includes("2000 Practice Tractor") && photoOk === true, `photo: ${photoOk}`);
       await shot(M, "manager-equipment");
+    }
+  }
+  // Service: one job from write-up to bill, then undone so the shelf and the customer's account end where they started.
+  const sv0 = (await post(M, { action: "service.load" })).body?.result?.service;
+  if (check("service is switched on", sv0?.ready === true, JSON.stringify(sv0 ?? {}).slice(0, 200)) && pat) {
+    const rateSet = await post(M, { action: "service.settings.save", labor_rate: "95", tax_labor: false });
+    check("the labor rate saves", rateSet.status === 200 && rateSet.body?.result?.service?.settings?.labor_rate_cents === 9500, JSON.stringify(rateSet.body).slice(0, 200));
+    const rec0 = (await post(M, { action: "pos.customer.get", customer_id: pat.id })).body?.result?.record;
+    const opened = await post(M, { action: "service.open", kind: "customer", start: "estimate", customer_id: pat.id, machine_id: rec0?.machines?.[0]?.id ?? null, hours_in: "1234", complaint: "Live check: practice job", location_id: shop.id });
+    const jobId = opened.body?.result?.id;
+    let det = opened.body?.result?.detail;
+    if (check("an estimate is written up", opened.status === 200 && typeof jobId === "number" && det?.order?.status === "estimate", JSON.stringify(opened.body).slice(0, 300))) {
+      const shelf = async () => (await post(M, { action: "stock.load" })).body?.result?.stock?.onhand?.[part.id]?.[shop.id];
+      const start = await shelf();
+      const labor = await post(M, { action: "service.line.add", id: jobId, line: { kind: "labor", description: "Practice labor", qty: "1.5" } });
+      const quoted = await post(M, { action: "service.line.add", id: jobId, line: { kind: "part", product_id: part.id, qty: "1" } });
+      check("labor goes on at the shop rate, and a part on an estimate leaves the shelf alone", labor.status === 200 && quoted.status === 200 && (await shelf()) === start && quoted.body?.result?.detail?.lines?.some((l) => l.kind === "labor" && l.amount_cents === 14250), JSON.stringify(quoted.body).slice(0, 300));
+      const ok = await post(M, { action: "service.approve", id: jobId, approved_by: pat.name, approved_how: "phone", amount: "500" });
+      const go = await post(M, { action: "service.status", id: jobId, status: "open" });
+      det = go.body?.result?.detail;
+      const partLine = det?.lines?.find((l) => l.kind === "part" && !l.removed);
+      const pulled = await post(M, { action: "service.line.pull", line_id: partLine?.id });
+      check("the job opens with the customer's OK, and pulling the part takes it off the shelf", ok.status === 200 && go.status === 200 && pulled.status === 200 && (await shelf()) === start - 1, `${ok.status} ${go.status} ${pulled.status}`);
+      await post(M, { action: "service.save", id: jobId, complaint: "Live check: practice job", cause: "Nothing wrong", correction: "Checked it over" });
+      const done = await post(M, { action: "service.status", id: jobId, status: "done" });
+      det = done.body?.result?.detail;
+      const partCents = det?.lines?.filter((l) => l.kind === "part" && !l.removed).reduce((n, l) => n + l.amount_cents, 0) ?? 0;
+      const rate = (await post(M, { action: "service.load" })).body?.result?.service?.locations?.find((l) => l.id === shop.id)?.rate ?? 0;
+      const total = 14250 + partCents + Math.round(partCents * rate);
+      const billed = await post(M, { action: "service.invoice", id: jobId, taxed: true, payments: [{ kind: "cash", amount_cents: total }], expect_total_cents: total });
+      const saleId = billed.body?.result?.sale_id;
+      const sale = ((await post(M, { action: "pos.load" })).body?.result?.pos?.sales ?? []).find((x) => x.id === saleId);
+      check("billing makes a counter invoice with labor untaxed and the part taxed", billed.status === 200 && sale?.work_order_id === jobId && sale?.total_cents === total && sale?.taxable_cents === partCents && sale?.lines?.some((l) => l.kind === "labor"), JSON.stringify(billed.body).slice(0, 300));
+      if (saleId) {
+        const voided = await post(M, { action: "pos.void", sale_id: saleId, reason: "Live check" });
+        det = (await post(M, { action: "service.get", id: jobId })).body?.result?.detail;
+        check("voiding the invoice reopens the job and moves no stock", voided.status === 200 && det?.order?.status === "done" && det?.order?.sale_id === null && (await shelf()) === start - 1, JSON.stringify(det?.order ?? {}).slice(0, 200));
+      }
+      const off = await post(M, { action: "service.line.remove", line_id: partLine?.id });
+      const cancelled = await post(M, { action: "service.status", id: jobId, status: "cancelled", cancel_why: "Live check" });
+      check("taking the part off puts it back, and the job is cancelled", off.status === 200 && cancelled.status === 200 && (await shelf()) === start && cancelled.body?.result?.detail?.order?.status === "cancelled", `${off.status} ${cancelled.status}`);
+      const hist = cancelled.body?.result?.detail?.events ?? [];
+      check("the database wrote the job's history itself", ["opened", "line_added", "approved", "pulled", "invoiced", "reopened", "line_removed"].every((k) => hist.some((e) => e.kind === k)), hist.map((e) => e.kind).join(","));
+      await M.goto("about:blank");
+      await M.goto(`${SITE}/dealer#service`, { waitUntil: "networkidle2", timeout: 60000 });
+      await waitText(M, "In the shop");
+      check("the Service tab opens", (await body(M)).includes("New work order") && (await body(M)).includes("Finished ("));
+      await shot(M, "manager-service");
     }
   }
   await post(M, { action: "logout" });
