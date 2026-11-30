@@ -272,7 +272,21 @@ the parts and any other charges, the customer's OK, and the bill.
 - **Home.** A tile counts customer jobs whose work is done and that are not
   billed yet, and opens the Service tab.
 
-Not built yet: a tech's time clock, and warranty claims.
+- **The time clock** (`supabase/add-service-clock.sql`). On an open job a tech
+  taps *Clock on this job* and later *Clock off*, with an optional note. The
+  times are the database's own, never a phone's. One person is on one job at a
+  time; *Clock off that job and on this one* switches. The Service tab lists who
+  is on the clock now and flags anyone on it more than ten hours. A manager can
+  clock off someone who forgot, and fix a stretch's start and stop (typed in the
+  shop's time zone) with a reason; the old times, the new ones, the reason and
+  who did it are kept. *Add clocked time as labor* turns the time not yet on the
+  bill into one labor line per person at the shop's rate, rounded to the nearest
+  minute, tenth of an hour (the default) or quarter hour as Service settings
+  say; time that rounds to nothing goes on as one step. Billed time can't be
+  changed; taking its labor line off the job frees it to be fixed and added
+  again. Until the SQL has run the clock doesn't show.
+
+Not built yet: warranty claims.
 
 ## The Service page: a directory of repair shops (`supabase/add-service-shops.sql`)
 

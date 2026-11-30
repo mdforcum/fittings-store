@@ -806,6 +806,112 @@ try {
   await clickText("Show the last 60", S); await sleep(700);
   t = await text(S);
   check("Who did what tells the service story in plain words", t.includes("Kim wrote up an estimate MCD-W00012 for Dale Farmer: 1989 Case IH 7120") && t.includes("Doc set the shop's labor rate to $95.00 an hour") && t.includes("Kim wrote down the customer's OK on work order MCD-W00012: Dale, up to $250.00") && t.includes("Kim marked waiting work order MCD-W00012: Seal kit on order") && t.includes(`Kim billed work order MCD-W00012 to Dale Farmer for $254.66 (invoice MCD-000${inv.id})`) && t.includes("Doc opened work order MCD-W00014 on a shop unit: Trade-in loader") && t.includes("Doc closed work order MCD-W00014"), t.slice(t.indexOf("Doc closed"), t.indexOf("Doc closed") + 400));
+
+  // ---- The time clock (supabase/add-service-clock.sql).
+  {
+    let t2, r2;
+    const KIMID = db.fittings_dealer_users.find((u) => u.email === "kim@mccormick.example").id;
+    const DOCID = db.fittings_dealer_users.find((u) => u.email === "doc@mccormick.example").id;
+    r2 = await post(S, { action: "service.open", kind: "customer", customer_id: DALE, complaint: "Clock test: steering", location_id: MSHOP });
+    const job2 = r2.body.result.id;
+    r2 = await post(K, { action: "service.clock.on", id: job2 });
+    check("before it is switched on, the clock says so", r2.status === 503 && r2.body.message === "The time clock isn't switched on yet. Add labor by hand for now, or email Backroad Iron.", JSON.stringify(r2.body));
+    // The fake database, as add-service-clock.sql writes it. The clock is the database's.
+    PKS.fittings_service_clock = ["id"]; db.fittings_service_clock = []; let cid = 0;
+    const stretch = (dealer, id) => db.fittings_service_clock.find((c) => c.id === id && c.dealer_id === dealer);
+    rpcs.fittings_service_clock_on = (a) => {
+      const o = db.fittings_service_orders.find((x) => x.id === a.p_order && x.dealer_id === a.p_dealer); if (!o) throw new Error("no such work order");
+      if (!["open", "waiting", "done"].includes(o.status)) throw new Error("open the work order first");
+      if (db.fittings_service_clock.some((c) => c.dealer_id === a.p_dealer && c.user_id === a.p_user && !c.stopped_at)) throw new Error("already on the clock");
+      db.fittings_service_clock.push({ id: ++cid, dealer_id: a.p_dealer, order_id: o.id, user_id: a.p_user, user_name: a.p_user_name, started_at: NOW(), stopped_at: null, line_id: null, note: "" });
+      return cid;
+    };
+    rpcs.fittings_service_clock_off = (a) => { const c = db.fittings_service_clock.find((x) => x.dealer_id === a.p_dealer && x.user_id === a.p_user && !x.stopped_at); if (!c) return null; Object.assign(c, { stopped_at: NOW(), note: a.p_note ?? "" }); return c.id; };
+    rpcs.fittings_service_clock_fix = (a) => {
+      const c = stretch(a.p_dealer, a.p_clock); if (!c) throw new Error("no such time"); if (c.line_id) throw new Error("already on the bill");
+      if (!a.p_why || a.p_why.trim().length < 3) throw new Error("say why");
+      if (Date.parse(a.p_stopped) < Date.parse(a.p_started)) throw new Error("bad times");
+      if (Date.parse(a.p_stopped) > Date.now() + 300000) throw new Error("not in the future");
+      Object.assign(c, { started_at: a.p_started, stopped_at: a.p_stopped }); c.fixed = { why: a.p_why, by: a.p_by_name }; return null;
+    };
+    rpcs.fittings_service_clock_bill = (a) => {
+      const by = {};
+      for (const c of db.fittings_service_clock.filter((x) => x.order_id === a.p_order && x.dealer_id === a.p_dealer && x.stopped_at && !x.line_id)) { const p = (by[c.user_id] ??= { name: c.user_name, ids: [], min: 0 }); p.ids.push(c.id); p.min += (Date.parse(c.stopped_at) - Date.parse(c.started_at)) / 60000; }
+      let n = 0;
+      for (const [uid, p] of Object.entries(by)) {
+        let h = Math.round(((Math.round(p.min / a.p_round_minutes) * a.p_round_minutes) / 60) * 100) / 100; if (h <= 0) h = Math.round((a.p_round_minutes / 60) * 100) / 100;
+        const out = rpcs.fittings_service_add_line({ p_dealer: a.p_dealer, p_order: a.p_order, p_line: { kind: "labor", description: `Clocked time: ${p.name}`, qty: h, price_cents: a.p_rate, taxable: a.p_taxable, tech_id: uid, tech_name: p.name }, p_by_name: a.p_by_name });
+        for (const id of p.ids) stretch(a.p_dealer, id).line_id = out.line_id;
+        n++;
+      }
+      return n;
+    };
+    await openSv(K);
+    await K.evaluate(() => [...document.querySelectorAll(".sv-card")].find((c) => c.innerText.includes("Clock test: steering")).querySelector("button").click()); await sleep(800);
+    t2 = await sv(K);
+    check("an open job offers to clock on", t2.includes("Time clock") && t2.includes("Clock on this job"), t2.slice(0, 400));
+    await clickText("Clock on this job", K); await sleep(800);
+    t2 = await sv(K);
+    const kimOn = db.fittings_service_clock.find((c) => c.user_id === KIMID);
+    check("clocking on starts a stretch at the server's time, for the person signed in", !!kimOn && kimOn.order_id === job2 && !kimOn.stopped_at && kimOn.user_name === "Kim" && t2.includes("You are on the clock on this job since") && t2.includes("Clock off"), t2.slice(0, 500));
+    r2 = await post(K, { action: "service.clock.on", id: 12 });
+    check("one job at a time: clocking on another is refused unless asked to switch", r2.status === 409 && r2.body.message === "You're on the clock on another job. Clock off it first.", JSON.stringify(r2.body));
+    r2 = await post(K, { action: "service.clock.off", user_id: DOCID });
+    check("a worker can't clock someone else off", r2.status === 403);
+    await openSv(S);
+    t2 = await sv(S);
+    check("the Service tab shows who is on the clock now", t2.includes("On the clock now (1)") && t2.includes("Kim on MCD-W000") && t2.includes("since"), t2.slice(0, 300));
+    // Kim clocks off with a note. Doc fixes it to an hour and five minutes, with a reason.
+    await K.evaluate(() => { const l = [...document.querySelectorAll(".sv label")].find((x) => x.innerText.trim().startsWith("A note about what you did")); l.querySelector("input").focus(); });
+    await K.keyboard.type("Found a loose tie rod");
+    await clickText("Clock off", K); await sleep(800);
+    check("clocking off ends the stretch with the note", !!kimOn.stopped_at && kimOn.note === "Found a loose tie rod" && (await sv(K)).includes("You are off the clock.") && (await sv(K)).includes("not on the bill yet"));
+    r2 = await post(K, { action: "service.clock.fix", id: job2, clock_id: kimOn.id, started: "2026-11-30T08:00", stopped: "2026-11-30T09:05", why: "x" });
+    check("a worker can't fix time", r2.status === 403);
+    r2 = await post(S, { action: "service.clock.fix", id: job2, clock_id: kimOn.id, started: "2026-11-30T08:00", stopped: "2026-11-30T09:05", why: "" });
+    check("fixing time needs a reason", r2.status === 400 && r2.body.message === "Say why the time is being changed.");
+    const startedAt = new Date(Date.now() - 65 * 60000), pad = (n) => String(n).padStart(2, "0");
+    // Typed as wall-clock time in the shop's zone (America/Chicago by default).
+    const local = (d) => { const p = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(d); const g = (k) => p.find((x) => x.type === k).value; return `${g("year")}-${g("month")}-${g("day")}T${g("hour")}:${g("minute")}`; };
+    r2 = await post(S, { action: "service.clock.fix", id: job2, clock_id: kimOn.id, started: local(startedAt), stopped: local(new Date(startedAt.getTime() + 65 * 60000)), why: "Forgot to clock on" });
+    const mins = Math.round((Date.parse(kimOn.stopped_at) - Date.parse(kimOn.started_at)) / 60000);
+    check("a manager fixes the time in the shop's own time zone, with the reason kept", r2.status === 200 && mins === 65 && kimOn.fixed?.why === "Forgot to clock on" && kimOn.fixed?.by === "Doc" && events("service_clock_fixed").at(-1).detail.why === "Forgot to clock on", JSON.stringify([r2.status, r2.body?.message, kimOn, pad(1)]));
+    // Doc clocks on, then switches to another job; a manager clocks someone off who forgot.
+    r2 = await post(S, { action: "service.clock.on", id: job2 });
+    const estimate = (await post(S, { action: "service.open", kind: "customer", start: "estimate", customer_id: DALE, complaint: "Clock test: quote", location_id: MSHOP })).body.result.id;
+    r2 = await post(S, { action: "service.clock.on", id: estimate, switch: true });
+    check("switching to a job that isn't open is refused, and leaves the clock running where it was", r2.status === 409 && r2.body.message === "Open the job before clocking on it." && db.fittings_service_clock.filter((c) => c.user_id === DOCID && !c.stopped_at).length === 1, JSON.stringify(r2.body));
+    const job3 = (await post(S, { action: "service.open", kind: "customer", customer_id: DALE, complaint: "Clock test: brakes", location_id: MSHOP })).body.result.id;
+    r2 = await post(S, { action: "service.clock.on", id: job3, switch: true });
+    const docs = db.fittings_service_clock.filter((c) => c.user_id === DOCID);
+    check("switching jobs clocks off the first and on the second", r2.status === 200 && docs.length === 2 && !!docs[0].stopped_at && docs[1].order_id === job3 && !docs[1].stopped_at, JSON.stringify(docs));
+    await post(K, { action: "service.clock.on", id: job2 });
+    r2 = await post(S, { action: "service.clock.off", user_id: KIMID, id: job2 });
+    check("a manager clocks someone off who forgot", r2.status === 200 && db.fittings_service_clock.filter((c) => c.user_id === KIMID).every((c) => c.stopped_at) && events("service_clock_off").at(-1).detail.by_manager === true);
+    await post(S, { action: "service.clock.off" });
+    // Into the bill: rounded to tenths by default, one line per person, at the shop rate.
+    for (const c of db.fittings_service_clock.filter((x) => x.order_id === job2 && x.user_id !== KIMID)) c.stopped_at = new Date(Date.parse(c.started_at) + 20 * 60000).toISOString();
+    for (const c of db.fittings_service_clock.filter((x) => x.order_id === job2 && x.user_id === KIMID && x.id !== kimOn.id)) c.stopped_at = new Date(Date.parse(c.started_at) + 50 * 60000).toISOString();
+    await openSv(S); await S.evaluate(() => [...document.querySelectorAll(".sv-card")].find((c) => c.innerText.includes("Clock test: steering")).querySelector("button").click()); await sleep(800);
+    t2 = await sv(S);
+    check("the job shows the time not on the bill yet, per person, and how it will round", t2.includes("Not on the bill yet: Doc 20 min (0.3 hr), Kim 1 hr 55 min (1.9 hr). To the nearest tenth of an hour (6 minutes), at $95.00 an hour."), t2.slice(t2.indexOf("Not on the bill"), t2.indexOf("Not on the bill") + 200));
+    await clickText("Add clocked time as labor", S); await sleep(900);
+    const labor = db.fittings_service_lines.filter((l) => l.order_id === job2 && l.kind === "labor");
+    check("clocked time goes on as labor lines, one per person, at the shop rate", labor.length === 2 && labor.find((l) => l.tech_name === "Kim")?.qty === 1.9 && labor.find((l) => l.tech_name === "Doc")?.qty === 0.3 && labor.every((l) => l.price_cents === 9500 && l.description.startsWith("Clocked time:")) && db.fittings_service_clock.filter((c) => c.order_id === job2).every((c) => c.line_id), JSON.stringify(labor));
+    t2 = await sv(S);
+    check("and the time says it is on the bill", t2.includes("on the bill") && !t2.includes("Add clocked time as labor") && t2.includes("The clocked time is on the job as labor."));
+    r2 = await post(S, { action: "service.clock.bill", id: job2 });
+    check("adding it again adds nothing", r2.status === 409 && r2.body.message.startsWith("There is no clocked time to add."));
+    // The rounding is the shop's setting.
+    await clickText("Back to all jobs", S); await sleep(300); await clickText("Service settings", S); await sleep(300);
+    await S.evaluate(() => { const l = [...document.querySelectorAll(".sv label")].find((x) => x.innerText.trim().startsWith("How clocked time is rounded")); const el = l.querySelector("select"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, "15"); el.dispatchEvent(new Event("change", { bubbles: true })); });
+    await clickText("Save service settings", S); await sleep(700);
+    check("a manager sets how clocked time is rounded", config(`service:${MCD}`).clock_round_minutes === 15 && config(`service:${MCD}`).labor_rate_cents === 9500);
+    await S.goto("about:blank"); await S.goto(APP + "/dealer#home", { waitUntil: "networkidle0" }); await sleep(600);
+    await clickText("Show the last 60", S); await sleep(700);
+    t2 = await text(S);
+    check("the clock is on the dealer's record in plain words", t2.includes("Kim clocked on a work order") && t2.includes("Doc clocked Kim off a work order") && t2.includes("Doc changed Kim's clocked time: Forgot to clock on") && t2.includes("Doc added clocked time to a work order as labor"), t2.slice(0, 600));
+  }
 } catch (e) { console.log("ERROR", e); failed++; }
 finally {
   await browser.close();

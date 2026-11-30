@@ -178,6 +178,14 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} wrote down the customer's OK on work order ${String(d.number ?? "")}: ${String(d.by ?? "")}${d.cents != null ? `, up to $${(Number(d.cents) / 100).toFixed(2)}` : ""}`;
     case "service_invoiced":
       return `${who} billed work order ${String(d.number ?? "")}${d.customer ? ` to ${String(d.customer)}` : ""} for $${(Number(d.total_cents ?? 0) / 100).toFixed(2)} (invoice ${String(d.invoice ?? "")})`;
+    case "service_clock_on":
+      return `${who} clocked on a work order`;
+    case "service_clock_off":
+      return d.by_manager ? `${who} clocked ${String(d.for ?? "someone")} off a work order` : `${who} clocked off a work order`;
+    case "service_clock_fixed":
+      return `${who} changed ${String(d.for ?? "someone")}'s clocked time: ${String(d.why ?? "")}`;
+    case "service_clock_billed":
+      return `${who} added clocked time to a work order as labor`;
     case "service_settings":
       if (d.note_only) return `${who} changed the words printed on estimates and work orders`;
       return `${who} set the shop's labor rate to $${(Number(d.labor_rate_cents ?? 0) / 100).toFixed(2)} an hour${d.tax_labor ? ", with sales tax on labor" : ""}`;

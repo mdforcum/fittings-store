@@ -258,6 +258,14 @@ try {
       const ok = await post(M, { action: "service.approve", id: jobId, approved_by: pat.name, approved_how: "phone", amount: "500" });
       const go = await post(M, { action: "service.status", id: jobId, status: "open" });
       det = go.body?.result?.detail;
+      // The time clock, once switched on: on and off the open job, by the database's clock. The time is left off the bill.
+      if (go.body?.result?.service?.clock?.ready) {
+        await post(M, { action: "service.clock.off" });
+        const on = await post(M, { action: "service.clock.on", id: jobId });
+        const off = await post(M, { action: "service.clock.off", id: jobId });
+        const st = (off.body?.result?.detail?.clock ?? []).at(-1);
+        check("clocking on and off the job keeps a stretch with the database's times", on.status === 200 && off.status === 200 && !!st?.started_at && !!st?.stopped_at && st.line_id === null, `${on.status} ${off.status} ${on.body?.message ?? off.body?.message ?? ""}`);
+      } else check("the time clock says it isn't switched on yet", go.body?.result?.service?.clock?.ready === false);
       const partLine = det?.lines?.find((l) => l.kind === "part" && !l.removed);
       const pulled = await post(M, { action: "service.line.pull", line_id: partLine?.id });
       check("the job opens with the customer's OK, and pulling the part takes it off the shelf", ok.status === 200 && go.status === 200 && pulled.status === 200 && (await shelf()) === start - 1, `${ok.status} ${go.status} ${pulled.status}`);

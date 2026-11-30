@@ -14,9 +14,10 @@ import type { DealerSession } from "./dealer-session";
 import { EXEMPT_REASONS, NO_RATE, dayIn, paymentProblem, posKey, rateOn, readCustomer, readRates, readSettings, saleNumber, type ExemptReason, type PayKind, type Payment } from "./pos";
 import { NEEDS_DRAWER } from "./pos-drawers";
 import {
-  APPROVAL_WAYS, MANAGERS_ONLY, PRINT_NOTE_MAX, RATE_MAX_CENTS, SERVICE_NOT_SET_UP, lineFor, machineName, nextStatuses, orderRow, orderTotals, readOrder, readServiceLine, readServiceSettings, serviceKey, serviceProblem, workOrderNumber,
+  APPROVAL_WAYS, MANAGERS_ONLY, NO_LABOR_RATE, PRINT_NOTE_MAX, RATE_MAX_CENTS, SERVICE_NOT_SET_UP, lineFor, machineName, nextStatuses, orderRow, orderTotals, readOrder, readServiceLine, readServiceSettings, serviceKey, serviceProblem, workOrderNumber,
   type ApprovalWay, type LineInput, type OrderEvent, type OrderStatus, type ServiceLine, type ServiceSettings, type WorkOrder,
 } from "./service";
+import { CLOCK_NOT_SET_UP, ROUND_STEPS, clockProblem, readStretch, zonedToIso, type ClockStretch, type RoundStep } from "./service-clock";
 import { NO_REQUESTS, loadRequests, runServiceRequests, type RequestsData } from "./service-requests-server";
 import { getConfig, json, setConfig } from "./server";
 
@@ -44,10 +45,12 @@ export type ServiceData = {
   orders: WorkOrder[];
   /** Requests for service from the public, and each shop's switches for taking them (supabase/add-service-requests.sql). */
   requests: RequestsData;
+  /** The time clock (supabase/add-service-clock.sql): who is on the clock now, and the server's time at load. */
+  clock: { ready: boolean; now: string; time_zone: string; running: ClockStretch[] };
 };
 /** The customer as a printed estimate or work order names them. */
 export type PaperCustomer = { name: string; company: string; phone: string; email: string; address: string; tax_exempt: boolean };
-export type OrderDetail = { order: WorkOrder; lines: ServiceLine[]; events: OrderEvent[]; machines: ServiceMachine[]; customer: PaperCustomer | null };
+export type OrderDetail = { order: WorkOrder; lines: ServiceLine[]; events: OrderEvent[]; machines: ServiceMachine[]; customer: PaperCustomer | null; clock: ClockStretch[] };
 
 const CAP = 5000;
 /** How far back finished jobs stay on the page's list. */
@@ -85,14 +88,17 @@ export async function loadService(db: SupabaseClient, s: DealerSession): Promise
     team: ((tr.data ?? []) as Array<{ id: string; name: string | null; email: string; disabled?: boolean }>).filter((u) => !u.disabled).map((u) => ({ id: u.id, name: u.name || u.email })),
     customers: cr.error ? [] : ((cr.data ?? []) as Array<{ id: string; name: string; company: string | null; on_account: boolean; active?: boolean }>).filter((c) => c.active !== false).map((c) => ({ id: c.id, name: c.name, company: c.company ?? "", on_account: c.on_account === true })),
   };
-  if (or.error || sr.error) return { ready: false, ...base, orders: [], requests: NO_REQUESTS };
+  const now = new Date().toISOString();
+  const cl = await db.from("fittings_service_clock").select("*").eq("dealer_id", dealerId).is("stopped_at", null).order("started_at").limit(500);
+  const clock = { ready: !cl.error, now, time_zone: pos.time_zone, running: cl.error ? [] : ((cl.data ?? []) as Payload[]).map(readStretch) };
+  if (or.error || sr.error) return { ready: false, ...base, orders: [], requests: NO_REQUESTS, clock };
   const sums = new Map<number, number>();
   for (const l of (sr.data ?? []) as Array<{ order_id: number; amount_cents: number }>) sums.set(Number(l.order_id), (sums.get(Number(l.order_id)) ?? 0) + l.amount_cents);
   const since = new Date(Date.now() - RECENT_DAYS * 86400000).toISOString();
   const orders = ((or.data ?? []) as Payload[])
     .map((r) => readOrder(r, sums.get(Number(r.id)) ?? 0))
     .filter((o) => !o.closed_at || o.closed_at >= since);
-  return { ready: true, ...base, orders, requests: await loadRequests(db, dealerId, shops.map((l) => l.id)) };
+  return { ready: true, ...base, orders, requests: await loadRequests(db, dealerId, shops.map((l) => l.id)), clock };
 }
 
 /** How many jobs are finished and waiting to be billed (for the Home tile). 0 before the SQL has run. */
@@ -125,7 +131,8 @@ async function detail(db: SupabaseClient, dealerId: string, id: number): Promise
     const mr = await db.from("fittings_pos_customer_machines").select("id, make, model, year, serial, nickname, active").eq("dealer_id", dealerId).eq("customer_id", order.customer_id).limit(500);
     machines = ((mr.data ?? []) as Array<ServiceMachine & { active?: boolean }>).filter((m) => m.active !== false).map((m) => ({ id: m.id, make: m.make ?? "", model: m.model ?? "", year: m.year ?? null, serial: m.serial ?? "", nickname: m.nickname ?? "" }));
   }
-  return { order, lines, events: (er.data ?? []) as OrderEvent[], machines, customer };
+  const cr = await db.from("fittings_service_clock").select("*").eq("dealer_id", dealerId).eq("order_id", id).order("started_at").limit(2000);
+  return { order, lines, events: (er.data ?? []) as OrderEvent[], machines, customer, clock: cr.error ? [] : ((cr.data ?? []) as Payload[]).map(readStretch) };
 }
 
 export async function runService(db: SupabaseClient, s: DealerSession, action: string, a: Payload, h: ServiceHelpers): Promise<Response> {
@@ -154,10 +161,12 @@ export async function runService(db: SupabaseClient, s: DealerSession, action: s
     if (rate > RATE_MAX_CENTS) return bad("That labor rate looks too high. Check the number.");
     // The printed words are left as they are unless this save names them.
     const printNote = typeof a.print_note === "string" ? a.print_note.replace(/\r\n/g, "\n").trim().slice(0, PRINT_NOTE_MAX) : data.settings.print_note;
-    const value: ServiceSettings = { labor_rate_cents: rate, tax_labor: a.tax_labor === true, print_note: printNote };
+    const step = a.clock_round_minutes === undefined ? data.settings.clock_round_minutes : ROUND_STEPS.includes(Number(a.clock_round_minutes) as RoundStep) ? (Number(a.clock_round_minutes) as RoundStep) : null;
+    if (step === null) return bad("Pick how clocked time is rounded.");
+    const value: ServiceSettings = { labor_rate_cents: rate, tax_labor: a.tax_labor === true, print_note: printNote, clock_round_minutes: step };
     await setConfig(db, serviceKey(dealerId), value);
     const noteOnly = printNote !== data.settings.print_note && rate === data.settings.labor_rate_cents && value.tax_labor === data.settings.tax_labor;
-    await h.log("service_settings", { detail: { labor_rate_cents: rate, tax_labor: value.tax_labor, ...(noteOnly ? { note_only: true } : {}) } });
+    await h.log("service_settings", { detail: { labor_rate_cents: rate, tax_labor: value.tax_labor, ...(noteOnly ? { note_only: true } : {}), ...(step !== data.settings.clock_round_minutes ? { clock_round_minutes: step } : {}) } });
     return json({ ok: true, result: await fresh() });
   }
 
@@ -228,6 +237,64 @@ export async function runService(db: SupabaseClient, s: DealerSession, action: s
     if (o.machine_id && o.hours_in !== null) await db.from("fittings_pos_customer_machines").update({ hours: o.hours_in, hours_on: data.today }).eq("dealer_id", dealerId).eq("id", o.machine_id);
     await h.log("service_opened", { location_id: shop.id, detail: { order_id: o.id, number: workOrderNumber(shop.code, o.id), customer: o.customer_name, machine: machineName(o), estimate: o.status === "estimate", shop_job: o.kind === "shop" } });
     return json({ ok: true, result: await fresh(o.id) });
+  }
+
+  // ---- The time clock. Every punch is the database's own time.
+  if (action.startsWith("service.clock.")) {
+    if (!data.clock.ready) return bad(CLOCK_NOT_SET_UP, 503);
+    const mine = data.clock.running.find((c) => c.user_id === s.user.id) ?? null;
+    if (action === "service.clock.off") {
+      // Off your own job; a manager can also clock someone off who forgot.
+      const target = typeof a.user_id === "string" && a.user_id !== s.user.id ? a.user_id : s.user.id;
+      if (target !== s.user.id && !manager) return bad(MANAGERS_ONLY, 403);
+      const running = data.clock.running.find((c) => c.user_id === target);
+      if (!running) return bad(target === s.user.id ? "You aren't on the clock." : "They aren't on the clock.", 409);
+      const r = await db.rpc("fittings_service_clock_off", { p_dealer: dealerId, p_user: target, p_note: str(a.note, 300), p_by_name: who });
+      if (r.error) return bad(clockProblem(r.error.message), 409);
+      await h.log("service_clock_off", { detail: { order_id: running.order_id, for: running.user_name, by_manager: target !== s.user.id } });
+      return json({ ok: true, result: await fresh(isNumber(a.id) ? a.id : running.order_id) });
+    }
+    if (!isNumber(a.id)) return bad("Pick the work order again.");
+    const d = await detail(db, dealerId, a.id);
+    if (!d) return bad("That work order isn't one of yours.", 404);
+    if (action === "service.clock.on") {
+      if (mine && mine.order_id === d.order.id) return bad("You're already on the clock on this job.", 409);
+      if (mine && a.switch !== true) return bad("You're on the clock on another job. Clock off it first.", 409);
+      // Checked before anything moves, so a refused switch doesn't leave the person clocked off.
+      if (!["open", "waiting", "done"].includes(d.order.status)) return bad("Open the job before clocking on it.", 409);
+      if (mine) {
+        const off = await db.rpc("fittings_service_clock_off", { p_dealer: dealerId, p_user: s.user.id, p_note: "", p_by_name: who });
+        if (off.error) return bad(clockProblem(off.error.message), 409);
+        await h.log("service_clock_off", { detail: { order_id: mine.order_id, for: who } });
+      }
+      const r = await db.rpc("fittings_service_clock_on", { p_dealer: dealerId, p_order: d.order.id, p_user: s.user.id, p_user_name: who });
+      if (r.error) return bad(clockProblem(r.error.message), 409);
+      await h.log("service_clock_on", { location_id: d.order.location_id, detail: { order_id: d.order.id } });
+      return json({ ok: true, result: await fresh(d.order.id) });
+    }
+    if (action === "service.clock.fix") {
+      if (!manager) return bad(MANAGERS_ONLY, 403);
+      const stretch = d.clock.find((c) => c.id === a.clock_id);
+      if (!stretch) return bad("That time isn't on this job.", 404);
+      const started = zonedToIso(String(a.started ?? ""), data.clock.time_zone);
+      const stopped = zonedToIso(String(a.stopped ?? ""), data.clock.time_zone);
+      if (!started || !stopped) return bad("Pick the day and time it started and stopped.");
+      const why = str(a.why, 200);
+      if (why.length < 3) return bad("Say why the time is being changed.");
+      const r = await db.rpc("fittings_service_clock_fix", { p_dealer: dealerId, p_clock: stretch.id, p_started: started, p_stopped: stopped, p_why: why, p_by_name: who });
+      if (r.error) return bad(clockProblem(r.error.message), 409);
+      await h.log("service_clock_fixed", { location_id: d.order.location_id, detail: { order_id: d.order.id, for: stretch.user_name, why } });
+      return json({ ok: true, result: await fresh(d.order.id) });
+    }
+    if (action === "service.clock.bill") {
+      if (!data.settings.labor_rate_cents) return bad(NO_LABOR_RATE, 409);
+      const r = await db.rpc("fittings_service_clock_bill", { p_dealer: dealerId, p_order: d.order.id, p_rate: data.settings.labor_rate_cents, p_taxable: data.settings.tax_labor, p_round_minutes: data.settings.clock_round_minutes, p_by_name: who });
+      if (r.error) return bad(clockProblem(r.error.message), 409);
+      if (!r.data) return bad("There is no clocked time to add. Time still running is added once it is clocked off.", 409);
+      await h.log("service_clock_billed", { location_id: d.order.location_id, detail: { order_id: d.order.id, lines: r.data } });
+      return json({ ok: true, result: await fresh(d.order.id) });
+    }
+    return bad("That action isn't known.", 400);
   }
 
   // Line actions name a line; everything else names the job.

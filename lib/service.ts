@@ -35,8 +35,10 @@ export type ServiceSettings = {
   tax_labor: boolean;
   /** The shop's own words, printed at the bottom of every estimate and work order. */
   print_note: string;
+  /** Clocked time becomes labor rounded to this many minutes, to the nearest: 1, 6 or 15. */
+  clock_round_minutes: 1 | 6 | 15;
 };
-export const SERVICE_DEFAULTS: ServiceSettings = { labor_rate_cents: 0, tax_labor: false, print_note: "" };
+export const SERVICE_DEFAULTS: ServiceSettings = { labor_rate_cents: 0, tax_labor: false, print_note: "", clock_round_minutes: 6 };
 /** The most the shop's own words on a printed estimate or work order can run to. */
 export const PRINT_NOTE_MAX = 1500;
 export const serviceKey = (dealerId: string) => `service:${dealerId}`;
@@ -46,7 +48,8 @@ export const RATE_MAX_CENTS = 100000;
 export function readServiceSettings(raw: unknown): ServiceSettings {
   const r = (typeof raw === "object" && raw ? raw : {}) as Record<string, unknown>;
   const rate = typeof r.labor_rate_cents === "number" && Number.isInteger(r.labor_rate_cents) && r.labor_rate_cents >= 0 && r.labor_rate_cents <= RATE_MAX_CENTS ? r.labor_rate_cents : 0;
-  return { labor_rate_cents: rate, tax_labor: r.tax_labor === true, print_note: typeof r.print_note === "string" ? r.print_note.slice(0, PRINT_NOTE_MAX) : "" };
+  const step = r.clock_round_minutes === 1 || r.clock_round_minutes === 15 ? r.clock_round_minutes : 6;
+  return { labor_rate_cents: rate, tax_labor: r.tax_labor === true, print_note: typeof r.print_note === "string" ? r.print_note.slice(0, PRINT_NOTE_MAX) : "", clock_round_minutes: step };
 }
 
 // ---- Rows as the page reads them -------------------------------------------------------------

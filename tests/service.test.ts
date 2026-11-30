@@ -7,7 +7,7 @@ import {
 } from "../lib/service.ts";
 
 const line = (o: Partial<ServiceLine>): ServiceLine => ({ id: 1, order_id: 1, kind: "labor", description: "x", product_id: null, part_number: "", qty: 1, price_cents: 0, amount_cents: 0, taxable: false, no_charge: false, pulled: false, tech_name: "", added_by: "", created_at: "", removed: false, removed_by: "", ...o });
-const shop = { labor_rate_cents: 9500, tax_labor: false, print_note: "" };
+const shop = { labor_rate_cents: 9500, tax_labor: false, print_note: "", clock_round_minutes: 6 as const };
 
 test("a work order number carries the shop's code and a W", () => {
   assert.equal(workOrderNumber("MCD", 12), "MCD-W00012");
@@ -119,7 +119,7 @@ test("another charge needs to say what it is and what it costs", () => {
 
 test("settings read safely", () => {
   assert.deepEqual(readServiceSettings(null), SERVICE_DEFAULTS);
-  assert.deepEqual(readServiceSettings({ labor_rate_cents: 9500, tax_labor: true }), { labor_rate_cents: 9500, tax_labor: true, print_note: "" });
+  assert.deepEqual(readServiceSettings({ labor_rate_cents: 9500, tax_labor: true }), { labor_rate_cents: 9500, tax_labor: true, print_note: "", clock_round_minutes: 6 });
   assert.equal(readServiceSettings({ print_note: "Estimates are good for 30 days." }).print_note, "Estimates are good for 30 days.");
   assert.equal(readServiceSettings({ print_note: "x".repeat(5000) }).print_note.length, PRINT_NOTE_MAX);
   assert.equal(readServiceSettings({ print_note: 7 }).print_note, "");

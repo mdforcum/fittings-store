@@ -14,8 +14,10 @@ import {
   type ApprovalWay, type OrderStatus, type ServiceLine, type WorkOrder,
 } from "@/lib/service";
 import type { OrderDetail, ServiceData } from "@/lib/service-server";
+import { ROUND_STEPS, ROUND_WORDS, type RoundStep } from "@/lib/service-clock";
 import { ListingSettings, Requests } from "./DealerServiceRequests";
 import Receipt from "./pos/Receipt";
+import ServiceClock, { OnTheClock } from "./ServiceClock";
 import ServicePaper, { type PaperCopy } from "./ServicePaper";
 
 type Reply = { ok: boolean; message?: string; result?: Record<string, unknown> };
@@ -143,6 +145,7 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
           key={open.order.id}
           d={open}
           svc={svc}
+          me={{ id: data.me.id, name: data.me.name }}
           manager={manager}
           call={call}
           onData={take}
@@ -162,6 +165,7 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
           <button type="button" className="btn pos-main" onClick={() => { setAdding(true); setNote(null); }}>
             New work order
           </button>
+          <OnTheClock svc={svc} onOpen={(id) => void openJob(id)} />
           <nav className="pos-nav" aria-label="Which jobs">
             {(
               [
@@ -252,10 +256,11 @@ function Settings({ svc, call, onData, say }: { svc: ServiceData; call: Call; on
   const [rate, setRate] = useState(svc.settings.labor_rate_cents ? String(svc.settings.labor_rate_cents / 100) : "");
   const [taxLabor, setTaxLabor] = useState(svc.settings.tax_labor);
   const [printNote, setPrintNote] = useState(svc.settings.print_note);
+  const [round, setRound] = useState<RoundStep>(svc.settings.clock_round_minutes);
   const [busy, setBusy] = useState(false);
   async function save() {
     setBusy(true);
-    const r = await call({ action: "service.settings.save", labor_rate: rate, tax_labor: taxLabor, print_note: printNote });
+    const r = await call({ action: "service.settings.save", labor_rate: rate, tax_labor: taxLabor, print_note: printNote, clock_round_minutes: round });
     setBusy(false);
     if (!r.ok) return say(r.message ?? "That didn't save. Try again.", true);
     onData(r.result);
@@ -273,6 +278,18 @@ function Settings({ svc, call, onData, say }: { svc: ServiceData; call: Call; on
         Figure sales tax on labor
       </label>
       <p className="hint">Parts always have sales tax figured on them unless the bill is marked no tax. Whether labor is taxed is your call: ask your accountant if you aren&apos;t sure.</p>
+      {svc.clock.ready && (
+        <label>
+          How clocked time is rounded when it goes on the bill
+          <select className="field" value={round} onChange={(e) => setRound(Number(e.target.value) as RoundStep)}>
+            {ROUND_STEPS.map((r) => (
+              <option key={r} value={r}>
+                {ROUND_WORDS[r]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label>
         Your shop&apos;s own words, printed at the bottom of every estimate and work order
         <textarea className="field" rows={5} value={printNote} maxLength={PRINT_NOTE_MAX} onChange={(e) => setPrintNote(e.target.value)} />
@@ -464,7 +481,7 @@ function NewJob({ svc, call, onCancel, onOpened }: { svc: ServiceData; call: Cal
 
 type Panel = null | "words" | "labor" | "part" | "other" | "approve" | "waiting" | "cancel" | "bill";
 
-function Job({ d, svc, manager, call, onData, say, onInvoice, onPaper, onBack }: { d: OrderDetail; svc: ServiceData; manager: boolean; call: Call; onData: (r: Record<string, unknown> | undefined) => void; say: Say; onInvoice: (saleId: number) => void; onPaper: (copy: PaperCopy) => void; onBack: () => void }) {
+function Job({ d, svc, me, manager, call, onData, say, onInvoice, onPaper, onBack }: { d: OrderDetail; svc: ServiceData; me: { id: string; name: string }; manager: boolean; call: Call; onData: (r: Record<string, unknown> | undefined) => void; say: Say; onInvoice: (saleId: number) => void; onPaper: (copy: PaperCopy) => void; onBack: () => void }) {
   const { order: o, lines, events, machines } = d;
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
@@ -566,6 +583,8 @@ function Job({ d, svc, manager, call, onData, say, onInvoice, onPaper, onBack }:
           </button>
         </div>
       )}
+
+      <ServiceClock o={o} stretches={d.clock ?? []} svc={svc} me={me} manager={manager} call={call} onData={onData} say={say} />
 
       <h4>The job</h4>
       {panel === "words" ? (
