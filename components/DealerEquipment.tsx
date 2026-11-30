@@ -36,7 +36,7 @@ const draftOf = (u: Unit | null, firstLot: string): Draft => ({
   price: u?.price_cents != null ? String(u.price_cents / 100) : "",
 });
 
-export default function DealerEquipment({ manager, supportEmail, call }: { manager: boolean; supportEmail: string; call: Call }) {
+export default function DealerEquipment({ manager, supportEmail, testShop = false, call }: { manager: boolean; supportEmail: string; testShop?: boolean; call: Call }) {
   const [eq, setEq] = useState<EquipmentData | null>(null);
   const [filter, setFilter] = useState<Filter>("lot");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -95,6 +95,7 @@ export default function DealerEquipment({ manager, supportEmail, call }: { manag
           unit={open}
           eq={eq}
           manager={manager}
+          testShop={testShop}
           call={call}
           onData={take}
           say={(text, bad = false) => setNote({ text, bad })}
@@ -142,7 +143,7 @@ export default function DealerEquipment({ manager, supportEmail, call }: { manag
                       {u.status === "sold" ? `Sold ${dayText(u.sold_on)}${u.sold_price_cents != null ? ` for ${priceText(u.sold_price_cents)}` : ""}` : priceText(u.price_cents)}
                       {u.status === "on_hold" && <span className="eq-tag">On hold{u.held_for ? ` for ${u.held_for}` : ""}</span>}
                     </span>
-                    <span className={u.status !== "sold" && u.status !== "removed" && (u.show_dealer_site || u.show_backroad) ? "eq-shown on" : "eq-shown"}>{shownText(u)}</span>
+                    <span className={!testShop && u.status !== "sold" && u.status !== "removed" && (u.show_dealer_site || u.show_backroad) ? "eq-shown on" : "eq-shown"}>{shownText(u, testShop)}</span>
                   </div>
                   <button type="button" className="btn" onClick={() => { setOpenId(u.id); setNote(null); }} aria-label={`Open ${unitName(u)}`}>
                     Open
@@ -252,7 +253,7 @@ function UnitForm({ unit, draft, eq, manager, call, onCancel, onSaved }: { unit:
   );
 }
 
-function UnitScreen({ unit, eq, manager, call, onData, say, onBack }: { unit: Unit; eq: EquipmentData; manager: boolean; call: Call; onData: (r: Record<string, unknown> | undefined) => void; say: (text: string, bad?: boolean) => void; onBack: () => void }) {
+function UnitScreen({ unit, eq, manager, testShop, call, onData, say, onBack }: { unit: Unit; eq: EquipmentData; manager: boolean; testShop: boolean; call: Call; onData: (r: Record<string, unknown> | undefined) => void; say: (text: string, bad?: boolean) => void; onBack: () => void }) {
   const [editing, setEditing] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
   const [busy, setBusy] = useState(false);
@@ -426,10 +427,11 @@ function UnitScreen({ unit, eq, manager, call, onData, say, onBack }: { unit: Un
             Show on Backroad Iron
           </label>
           <p className="hint">Pick either, both or neither. The public sees the photos, price, hours, condition, description and your town. Never the serial number.</p>
+          {testShop && <p className="hint">This is a test shop, so its units are never shown to the public, whatever is ticked here.</p>}
         </div>
       ) : (
         <p className="hint">
-          {shownText(unit)}.{onLot && !manager ? " A manager chooses where a unit shows." : ""}
+          {shownText(unit, testShop)}.{onLot && !manager ? " A manager chooses where a unit shows." : ""}
         </p>
       )}
 

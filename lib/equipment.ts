@@ -136,13 +136,13 @@ export function hoursText(hours: number | null | undefined): string {
 }
 
 /** Where the public can see a unit right now, in plain words. */
-export function shownText(u: Pick<Unit, "status" | "show_dealer_site" | "show_backroad">): string {
+export function shownText(u: Pick<Unit, "status" | "show_dealer_site" | "show_backroad">, testShop = false): string {
   if (u.status === "sold") return "Not shown: it is sold";
   if (u.status === "removed") return "Not shown: it was removed";
-  if (u.show_dealer_site && u.show_backroad) return "Showing on your site and on Backroad Iron";
-  if (u.show_dealer_site) return "Showing on your site";
-  if (u.show_backroad) return "Showing on Backroad Iron";
-  return "Not shown to the public";
+  const where = u.show_dealer_site && u.show_backroad ? "your site and on Backroad Iron" : u.show_dealer_site ? "your site" : u.show_backroad ? "Backroad Iron" : "";
+  if (!where) return "Not shown to the public";
+  // A test shop's units are never on a public page, whatever the switches say.
+  return testShop ? `Not shown: this is a test shop. A real shop's unit would show on ${where}` : `Showing on ${where}`;
 }
 
 /** Hours typed at the counter: "6,120" or "6120.5". null when blank; NaN when it isn't a number we take. */

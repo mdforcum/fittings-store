@@ -51,6 +51,9 @@ test("where a unit shows is said in plain words", () => {
   assert.equal(shownText({ ...u, show_dealer_site: true }), "Showing on your site");
   assert.equal(shownText({ ...u, show_backroad: true }), "Showing on Backroad Iron");
   assert.equal(shownText({ ...u, show_dealer_site: true, show_backroad: true }), "Showing on your site and on Backroad Iron");
+  // A test shop's units are never public, and the card says so instead of "Showing".
+  assert.equal(shownText({ ...u, show_dealer_site: true, show_backroad: true }, true), "Not shown: this is a test shop. A real shop's unit would show on your site and on Backroad Iron");
+  assert.equal(shownText(u, true), "Not shown to the public");
   // On hold still shows; sold and removed never do, whatever the switches say.
   assert.equal(shownText({ status: "on_hold", show_dealer_site: true, show_backroad: false }), "Showing on your site");
   assert.equal(shownText({ status: "sold", show_dealer_site: true, show_backroad: true }), "Not shown: it is sold");

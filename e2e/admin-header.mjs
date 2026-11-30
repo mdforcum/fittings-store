@@ -68,7 +68,7 @@ try {
   check("the browser's Back button goes to the page before", (await openPage()) === "Inventory" && (await openGroup()) === "Stock");
 
   await clickGroup("Dealers");
-  check("Dealers opens Dealers and locations", (await openPage()) === "Dealers and locations" && (await subs()).join("|") === "Dealers and locations|Dealer pay" && (await h1()) === "dealers" && await waitText("McCormick Diesel"));
+  check("Dealers opens Dealers and locations", (await openPage()) === "Dealers and locations" && (await subs()).join("|") === "Dealers and locations|Dealer pay|Service requests" && (await h1()) === "dealers" && await waitText("McCormick Diesel"));
   check("order routing and real mileage are on that page", await waitText("Real mileage") && await waitText("Backroad Iron orders filled by dealers"));
   await S.reload({ waitUntil: "networkidle0" }); await sleep(900);
   check("a reload stays on the same page", (await openPage()) === "Dealers and locations" && (await openGroup()) === "Dealers");

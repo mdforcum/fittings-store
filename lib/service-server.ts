@@ -17,6 +17,7 @@ import {
   APPROVAL_WAYS, MANAGERS_ONLY, RATE_MAX_CENTS, SERVICE_NOT_SET_UP, lineFor, machineName, nextStatuses, orderRow, orderTotals, readOrder, readServiceLine, readServiceSettings, serviceKey, serviceProblem, workOrderNumber,
   type ApprovalWay, type LineInput, type OrderEvent, type OrderStatus, type ServiceLine, type ServiceSettings, type WorkOrder,
 } from "./service";
+import { NO_REQUESTS, loadRequests, runServiceRequests, type RequestsData } from "./service-requests-server";
 import { getConfig, json, setConfig } from "./server";
 
 type Payload = Record<string, unknown>;
@@ -41,6 +42,8 @@ export type ServiceData = {
   customers: Array<{ id: string; name: string; company: string; on_account: boolean }>;
   /** Every job still in the shop, and the ones finished in the last weeks. Newest first. */
   orders: WorkOrder[];
+  /** Requests for service from the public, and each shop's switches for taking them (supabase/add-service-requests.sql). */
+  requests: RequestsData;
 };
 export type OrderDetail = { order: WorkOrder; lines: ServiceLine[]; events: OrderEvent[]; machines: ServiceMachine[] };
 
@@ -79,14 +82,14 @@ export async function loadService(db: SupabaseClient, s: DealerSession): Promise
     team: ((tr.data ?? []) as Array<{ id: string; name: string | null; email: string; disabled?: boolean }>).filter((u) => !u.disabled).map((u) => ({ id: u.id, name: u.name || u.email })),
     customers: cr.error ? [] : ((cr.data ?? []) as Array<{ id: string; name: string; company: string | null; on_account: boolean; active?: boolean }>).filter((c) => c.active !== false).map((c) => ({ id: c.id, name: c.name, company: c.company ?? "", on_account: c.on_account === true })),
   };
-  if (or.error || sr.error) return { ready: false, ...base, orders: [] };
+  if (or.error || sr.error) return { ready: false, ...base, orders: [], requests: NO_REQUESTS };
   const sums = new Map<number, number>();
   for (const l of (sr.data ?? []) as Array<{ order_id: number; amount_cents: number }>) sums.set(Number(l.order_id), (sums.get(Number(l.order_id)) ?? 0) + l.amount_cents);
   const since = new Date(Date.now() - RECENT_DAYS * 86400000).toISOString();
   const orders = ((or.data ?? []) as Payload[])
     .map((r) => readOrder(r, sums.get(Number(r.id)) ?? 0))
     .filter((o) => !o.closed_at || o.closed_at >= since);
-  return { ready: true, ...base, orders };
+  return { ready: true, ...base, orders, requests: await loadRequests(db, dealerId, shops.map((l) => l.id)) };
 }
 
 /** How many jobs are finished and waiting to be billed (for the Home tile). 0 before the SQL has run. */
@@ -125,6 +128,10 @@ export async function runService(db: SupabaseClient, s: DealerSession, action: s
   const data = await loadService(db, s);
   const fresh = async (id?: number) => ({ service: await loadService(db, s), ...(id ? { detail: await detail(db, dealerId, id), id } : {}) });
   const refused = (e: { message?: string } | null) => bad(serviceProblem(e?.message ?? ""), 409);
+
+  if (action.startsWith("service.request.") || action.startsWith("service.shops.")) {
+    return runServiceRequests(db, s, action, a, { log: h.log, locations: data.locations, open: (payload) => runService(db, s, "service.open", payload, h), fresh });
+  }
 
   if (action === "service.settings.save") {
     if (!manager) return bad(MANAGERS_ONLY, 403);
@@ -173,8 +180,15 @@ export async function runService(db: SupabaseClient, s: DealerSession, action: s
         const machine = { make: str(typed.make, 80), model: str(typed.model, 120), year: year ? Number(year) : null, serial: str(typed.serial, 60).toUpperCase() };
         Object.assign(row, { machine_make: machine.make, machine_model: machine.model, machine_year: machine.year, machine_serial: machine.serial });
         // A machine typed here goes on the customer's record, so the next job can pick it.
-        const made = await db.from("fittings_pos_customer_machines").insert({ dealer_id: dealerId, customer_id: customer.id, ...machine }).select("id").single();
-        if (!made.error && made.data) row.machine_id = made.data.id;
+        // One already there (same make and model, and no serial number that says otherwise) is used as it is.
+        const same = (x: unknown, y: string) => String(x ?? "").trim().toLowerCase() === y.trim().toLowerCase();
+        const have = await db.from("fittings_pos_customer_machines").select("id, make, model, serial, active").eq("dealer_id", dealerId).eq("customer_id", customer.id).limit(500);
+        const known = ((have.data ?? []) as Array<{ id: string; make: string | null; model: string; serial: string | null; active?: boolean }>).find((m) => m.active !== false && same(m.model, machine.model) && same(m.make, machine.make) && (!machine.serial || !m.serial || same(m.serial, machine.serial)));
+        if (known) row.machine_id = known.id;
+        else {
+          const made = await db.from("fittings_pos_customer_machines").insert({ dealer_id: dealerId, customer_id: customer.id, ...machine }).select("id").single();
+          if (!made.error && made.data) row.machine_id = made.data.id;
+        }
       }
     } else if (isId(a.equipment_id)) {
       const er = await db.from("fittings_equipment").select("id, make, model, year, serial").eq("dealer_id", dealerId).eq("id", a.equipment_id).maybeSingle();

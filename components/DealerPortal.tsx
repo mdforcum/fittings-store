@@ -727,7 +727,7 @@ export default function DealerPortal() {
             ["open", `To pull (${open.length})`],
             ["done", "Done"],
             ["counter", "Counter"],
-            ["service", "Service"],
+            ["service", data.service_requests ? `Service (${data.service_requests})` : "Service"],
             ["stock", "Stock"],
             ["equipment", "Equipment"],
             ["statement", "Statement"],
@@ -769,7 +769,7 @@ export default function DealerPortal() {
       ) : view === "service" ? (
         <DealerService data={data} call={call} />
       ) : view === "equipment" ? (
-        <DealerEquipment manager={data.me.role === "manager"} supportEmail={data.support_email} call={call} />
+        <DealerEquipment manager={data.me.role === "manager"} supportEmail={data.support_email} testShop={data.dealer.test} call={call} />
       ) : view === "stock" ? (
         <DealerStock locations={data.locations} supportEmail={data.support_email} manager={data.me.role === "manager"} myName={data.me.name} call={call} onHeld={() => void load()} />
       ) : view === "statement" ? (

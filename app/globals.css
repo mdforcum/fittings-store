@@ -602,6 +602,50 @@ dialog.sheet { margin: 0 0 0 auto; width: min(440px, 100%); max-width: 100%; hei
 .sv-totals { max-width: 480px; }
 .sv-pick { display: grid; gap: 2px; width: 100%; min-height: 48px; text-align: left; justify-items: start; }
 @media (min-width: 640px) { .sv-card { grid-template-columns: 1fr auto; align-items: center; } }
+/* Service requests: the shop's inbox on the Service tab. */
+.svr-card { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--rule); background: var(--surface); }
+.svr-card.down { border-left: 4px solid var(--bad); }
+.svr-who { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.svr-problem { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.svr-photos { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.svr-photos img { width: 96px; height: 96px; object-fit: cover; display: block; border: 1px solid var(--rule); }
+.svr-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.svr-acts .btn, .svr-card .pos-pay .btn { min-height: 48px; }
+.svr-shop { margin-top: 14px; }
+/* Asking for service: the public page. */
+.rq { padding-bottom: 48px; font-size: 1.125rem; max-width: 760px; }
+.rq > h1 { font: 800 2rem/1.1 var(--display); text-transform: uppercase; letter-spacing: .02em; margin: 18px 0 14px; }
+.rq-step { display: grid; gap: 14px; }
+.rq-step > h2 { font: 700 1.4rem/1.2 var(--body); margin: 0; }
+.rq-step > h2:focus { outline: none; }
+.rq-step p { margin: 0; }
+.rq-step label { display: grid; gap: 4px; font-weight: 600; }
+.rq .field { min-height: 48px; font-size: 1.125rem; font-weight: 400; width: 100%; }
+.rq textarea.field { min-height: 140px; }
+.rq .rq-zip { max-width: 12ch; }
+.rq .btn { min-height: 48px; font-size: 1.125rem; justify-self: start; }
+.rq .btn.rq-main { min-width: min(100%, 320px); }
+.rq .hint, .rq .err { font-size: 1rem; }
+.rq-set { display: grid; gap: 10px; margin: 0; padding: 14px; border: 1px solid var(--rule); background: var(--surface); min-width: 0; }
+.rq-set legend { padding: 0 6px; font-weight: 700; }
+.rq-row { display: grid; gap: 10px; }
+.rq-step .rq-pick { display: flex; align-items: center; gap: 10px; min-height: 48px; font-weight: 500; }
+.rq-pick input { width: 22px; height: 22px; flex: none; }
+.rq-shops { display: grid; gap: 12px; padding: 0; margin: 0; list-style: none; }
+.rq-shop { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--rule); background: var(--surface); }
+.rq-shop > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.rq-shop strong { font-size: 1.25rem; }
+.rq-tag { justify-self: start; padding: 1px 8px; border: 1px solid var(--ok); background: var(--ok-bg); color: var(--ok); font-size: 1rem; font-weight: 700; }
+.rq-no { color: var(--hold); font-weight: 600; }
+.rq-photos { display: flex; flex-wrap: wrap; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.rq-photos li { display: grid; gap: 6px; justify-items: start; }
+.rq-photos img { width: 120px; height: 120px; object-fit: cover; display: block; border: 1px solid var(--rule); }
+.rq-step .rq-file { display: inline-grid; justify-self: start; align-items: center; min-height: 48px; padding: 9px 14px; border: 1px solid var(--rule); cursor: pointer; }
+.rq-file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.rq-file:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+.rq-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.rq-consent { padding: 12px; border-left: 4px solid var(--rule); background: var(--sunken); font-size: 1rem; }
+@media (min-width: 640px) { .rq-row { grid-template-columns: 1fr 1fr; } .rq-shop { grid-template-columns: 1fr auto; align-items: center; } }
 /* Equipment for sale: the public pages. */
 .eqp { padding-bottom: 48px; font-size: 1.125rem; }
 .eqp > h1 { font: 800 2rem/1.1 var(--display); text-transform: uppercase; letter-spacing: .02em; margin: 18px 0 14px; }

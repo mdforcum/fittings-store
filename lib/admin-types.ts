@@ -175,6 +175,8 @@ export type AdminData = {
   config: AdminConfig;
   orders: Order[];
   quotes: QuoteRequest[];
+  /** Requests for service people sent to dealers' shops, newest first. Empty before supabase/add-service-requests.sql has run. */
+  service_requests: Array<import("./service-requests").ServiceRequest & { dealer_name: string; shop_name: string }>;
   integrations: { stripe: Mode; webhook: boolean; shippo: Mode };
   /** Parts sitting in shoppers' checkouts right now, by item. */
   held: Record<string, number>;

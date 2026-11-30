@@ -16,7 +16,7 @@ import InstallHint from "./InstallHint";
 
 type Reply = { ok: boolean; message?: string; data?: PortalData; result?: Record<string, unknown> };
 type Call = (body: Record<string, unknown>) => Promise<Reply>;
-type View = "open" | "done" | "stock" | "counter";
+type View = "open" | "done" | "stock" | "counter" | "service";
 
 export default function DealerHome({
   data,
@@ -114,6 +114,9 @@ export default function DealerHome({
       : []),
     ...(data.oversells.length
       ? [{ key: "oversold", n: data.oversells.length, label: data.oversells.length === 1 ? "Part sold past its shelf count" : "Parts sold past their shelf count", detail: manager ? "Count the bin and set the true count. Until then it can't be sold" : "Waiting on a manager to count the bin", to: "counter" as View, tone: "bad" as const }]
+      : []),
+    ...(data.service_requests
+      ? [{ key: "requests", n: data.service_requests, label: data.service_requests === 1 ? "Service request to answer" : "Service requests to answer", detail: "Service, then Requests", to: "service" as View, tone: "todo" as const }]
       : []),
     ...(data.drawers_to_check
       ? [{ key: "drawers", n: data.drawers_to_check, label: data.drawers_to_check === 1 ? "Closed cash drawer to check" : "Closed cash drawers to check", detail: "Counter, then Cash drawer", to: "counter" as View, tone: "todo" as const }]

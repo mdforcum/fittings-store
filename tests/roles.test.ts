@@ -57,5 +57,9 @@ test("refusals and the activity log read in plain words", () => {
   assert.equal(eventText({ action: "count_held", user_name: "Kim", detail: { name: "JIC cap", from: 10, to: 40 } }), "Kim counted JIC cap: 10 to 40, waiting for a manager");
   assert.equal(eventText({ action: "count_approved", user_name: "Doc", detail: { product_id: "cap", from: 10, to: 40, asked_by: "Kim" } }), "Doc approved Kim's count of cap: 10 to 40");
   assert.equal(eventText({ action: "shipped", user_name: "Lee", order_number: 9, detail: { carrier: "UPS", tracking: "1Z9" } }), "Lee shipped order #9 (UPS 1Z9)");
+  assert.equal(eventText({ action: "service_listing", user_name: "Doc", detail: { shop: "Main shop", on_backroad: true, on_dealer_site: true } }), "Doc set Main shop to take service requests on Backroad Iron and on your own website");
+  assert.equal(eventText({ action: "service_listing", user_name: "Doc", detail: { shop: "Main shop", on_backroad: false, on_dealer_site: false } }), "Doc switched off service requests for Main shop");
+  assert.equal(eventText({ action: "service_request_started", user_name: "Kim", detail: { request: "SR-00012", name: "Ann Farmer", machine: "1989 Case IH 7120" } }), "Kim wrote up service request SR-00012 from Ann Farmer as an estimate: 1989 Case IH 7120");
+  assert.equal(eventText({ action: "service_request_passed", user_name: "Doc", detail: { request: "SR-00013", name: "Bo", why: "Too far" } }), "Doc passed on service request SR-00013 from Bo: Too far");
   assert.equal(eventText({ action: "mystery", user_name: "" }), "Someone: mystery");
 });

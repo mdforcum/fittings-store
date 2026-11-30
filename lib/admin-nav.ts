@@ -17,6 +17,7 @@ export const TAB_NAMES = {
   photos: "Supplier photos",
   dealers: "Dealers and locations",
   statements: "Dealer pay",
+  service: "Service requests",
   settings: "Settings",
 } as const;
 
@@ -28,7 +29,7 @@ export const NAV_GROUPS: NavGroup[] = [
   { id: "sell", name: "Sell", tabs: ["orders", "counter", "quotes", "hoses"] },
   { id: "stock", name: "Stock", tabs: ["inventory", "alerts", "spots", "spacemap", "survey"] },
   { id: "catalog", name: "Catalog", tabs: ["machines", "photos"] },
-  { id: "dealers", name: "Dealers", tabs: ["dealers", "statements"] },
+  { id: "dealers", name: "Dealers", tabs: ["dealers", "statements", "service"] },
   { id: "settings", name: "Settings", tabs: ["settings"] },
 ];
 

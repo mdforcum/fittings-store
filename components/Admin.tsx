@@ -15,6 +15,7 @@ import Locations from "./admin/Locations";
 import Machines from "./admin/Machines";
 import Orders from "./admin/Orders";
 import Quotes from "./admin/Quotes";
+import ServiceRequests from "./admin/ServiceRequests";
 import SettingsTab from "./admin/SettingsTab";
 import Statements from "./admin/Statements";
 import SpaceMapper from "./admin/SpaceMapper";
@@ -208,6 +209,7 @@ export default function Admin() {
         {data && shown === "orders" && <Orders data={data} act={act} say={say} />}
         {data && shown === "statements" && <Statements data={data} act={act} say={say} />}
         {data && shown === "quotes" && <Quotes data={data} act={act} say={say} />}
+        {data && shown === "service" && <ServiceRequests data={data} />}
         {data && shown === "dealers" && (
           <>
             <div className="inv-head">

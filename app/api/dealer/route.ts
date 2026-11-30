@@ -8,6 +8,7 @@ import { okEmail } from "@/lib/operations";
 import { hashPassword, passwordProblem } from "@/lib/passwords";
 import { isTestShop } from "@/lib/test-shop";
 import { runEquipment } from "@/lib/equipment-server";
+import { requestsWaiting } from "@/lib/service-requests-server";
 import { runService } from "@/lib/service-server";
 import { ELSEWHERE } from "@/lib/putaway";
 import { drawersToCheck, pendingOversells, runPos } from "@/lib/pos-server";
@@ -119,6 +120,8 @@ export type PortalData = {
   oversells: Oversell[];
   /** Closed cash drawers waiting for a manager's check. */
   drawers_to_check: number;
+  /** Requests for service from the public that nobody has answered yet (supabase/add-service-requests.sql). */
+  service_requests: number;
   /** PIN switching on a shared scanner (supabase/add-dealer-pins.sql): who can take over, and when an idle scanner asks. */
   pins: { ready: boolean; idle_minutes: number; people: Person[] };
 };
@@ -190,6 +193,7 @@ async function load(db: SupabaseClient, s: DealerSession): Promise<PortalData> {
     returns_ready: !rc.error,
     oversells: (await pendingOversells(db, s.dealer.id)).rows,
     drawers_to_check: s.user.role === "manager" ? await drawersToCheck(db, s.dealer.id) : 0,
+    service_requests: await requestsWaiting(db, s.dealer.id),
     pins,
   };
   if (!mine.length) return base;

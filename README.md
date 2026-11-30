@@ -257,6 +257,52 @@ the parts and any other charges, the customer's OK, and the bill.
 Not built yet: a tech's time clock, printed work orders and estimates for a
 signature, warranty claims, and a "jobs to bill" tile on Home.
 
+## Service requests (`supabase/add-service-requests.sql`)
+
+A person with a machine that needs work asks a shop for help at **`/service`**
+(a web address that starts with `service.`, like service.backroadiron.com, opens
+straight on it). It is the public front door to the Service tab.
+
+- **Three steps.** Their ZIP code and whether the machine can get to a shop;
+  the shops to pick from; then the machine, what is wrong, how soon, up to four
+  photos, and a name with a phone or an email. What they type is kept on their
+  device until it is sent. Nothing goes anywhere until the last step.
+- **Which shops.** `fittings_service_shops_near()` lists the shops that said
+  yes, closest first, by straight-line miles between ZIP codes
+  (`add-zip-miles.sql`). When a distance isn't known none is shown. For a
+  machine that can't be moved, shops whose service truck comes out that far are
+  listed first. Backroad Iron suggests; the person picks. On a dealer's own
+  site only that dealer's shops are offered.
+- **A shop's switches** (Service settings, managers only, per shop): take
+  requests from Backroad Iron, take them from the dealer's own site, what the
+  shop works on, and whether it has a service truck and how far it goes. Both
+  switches start off. A shop needs a ZIP code on file to be switched on.
+- **Who gets the details.** Only the shop that was picked. The words the person
+  was shown are saved with the request, with the list of shops they were
+  offered. Photos are cleaned of where and on what they were taken and kept in
+  the private file store; the shop sees them through links that stop working
+  after a few hours.
+- **The shop's side.** Service, then Requests. *Write up an estimate* puts the
+  person in the shop's own customers (or uses the one already there with the
+  same phone or email, and the machine already on their record) and opens an
+  estimate with what they wrote. Every contact box on a new customer starts
+  unticked: asking for service is not agreeing to offers. A manager can *pass
+  on* a request with a reason. A request is answered once and kept as sent.
+- **Telling the shop.** A new request goes to the dealer's alert contacts
+  through the outbox (name, machine and urgency; never the person's phone or
+  email), the Service tab shows the count, and Home has a tile.
+- **Backroad Iron's view.** Back office, Dealers, Service requests: every
+  request, which shop was picked, and what the shop did. A request a shop passed
+  on needs someone to point the person to another shop.
+- **Limits.** Five requests a day from one phone or one email. A test shop is
+  never offered to the public and can't be sent a real request; its own
+  *Send this shop a practice request* button is how the live check exercises
+  the shop's side.
+
+Not built yet: paid priority placement for dealers (it will be labelled as paid
+wherever it shows), field service vendors who are not dealers, and letting the
+person know by email when a shop passes.
+
 ## Equipment inventory (`supabase/add-equipment.sql`)
 
 The dealer page has an **Equipment** tab: the machines that dealer has for sale.

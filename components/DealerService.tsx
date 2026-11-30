@@ -14,12 +14,13 @@ import {
   type ApprovalWay, type OrderStatus, type ServiceLine, type WorkOrder,
 } from "@/lib/service";
 import type { OrderDetail, ServiceData } from "@/lib/service-server";
+import { ListingSettings, Requests } from "./DealerServiceRequests";
 import Receipt from "./pos/Receipt";
 
 type Reply = { ok: boolean; message?: string; result?: Record<string, unknown> };
 type Call = (body: Record<string, unknown>) => Promise<Reply>;
 type Say = (text: string, bad?: boolean) => void;
-type Screen = "shop" | "finished" | "settings";
+type Screen = "shop" | "requests" | "finished" | "settings";
 
 const dayText = (day: string | null) => (day ? new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "");
 const whenText = (iso: string) => (iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
@@ -70,6 +71,7 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
   const code = (locId: string) => svc.locations.find((l) => l.id === locId)?.code ?? "";
   const inShop = svc.orders.filter((o) => ACTIVE.includes(o.status));
   const finished = svc.orders.filter((o) => !ACTIVE.includes(o.status));
+  const asking = svc.requests.list.filter((r) => r.status === "new").length;
 
   if (receipt) {
     return (
@@ -147,6 +149,7 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
             {(
               [
                 ["shop", `In the shop (${inShop.length})`],
+                ...(svc.requests.ready ? ([["requests", `Requests (${asking})`]] as Array<[Screen, string]>) : []),
                 ["finished", `Finished (${finished.length})`],
                 ...(manager ? ([["settings", "Service settings"]] as Array<[Screen, string]>) : []),
               ] as Array<[Screen, string]>
@@ -157,7 +160,12 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
             ))}
           </nav>
           {screen === "settings" && manager ? (
-            <Settings svc={svc} call={call} onData={take} say={say} />
+            <>
+              <Settings svc={svc} call={call} onData={take} say={say} />
+              <ListingSettings svc={svc} call={call} onData={take} say={say} />
+            </>
+          ) : screen === "requests" && svc.requests.ready ? (
+            <Requests svc={svc} manager={manager} test={data.dealer.test} call={call} onData={take} say={say} onOpenJob={(id) => void openJob(id)} />
           ) : screen === "shop" ? (
             inShop.length === 0 ? (
               <p className="empty">No jobs in the shop. Write up a work order when a machine comes in, or an estimate before the work starts.</p>

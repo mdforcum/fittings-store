@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Shop from "@/components/Shop";
 import { channelFor, listedUnits } from "@/lib/equipment-public";
 import { getShelves, getShopCatalog } from "@/lib/server";
+import { takesRequests } from "@/lib/service-requests-server";
 import { storeForRequest } from "@/lib/storefront-server";
 
 // Stock and prices are read fresh on every visit.
@@ -27,8 +28,8 @@ export default async function Home({ searchParams }: { searchParams: Params }) {
   const ownDealer = storefront && storefront.stock_scope === "own" ? storefront.dealer_id : null;
   const poolDealer = storefront?.dealer_id ?? null;
   const listing = channelFor(storefront);
-  const [catalog, units] = await Promise.all([getShopCatalog(ownDealer, poolDealer), listedUnits(listing.channel, listing.dealerId)]);
+  const [catalog, units, service] = await Promise.all([getShopCatalog(ownDealer, poolDealer), listedUnits(listing.channel, listing.dealerId), takesRequests(listing.channel, listing.dealerId)]);
   const filterOn = look ? look.location_filter : catalog.settings.location_filter;
   const shelves = filterOn ? await getShelves(ownDealer, poolDealer) : [];
-  return <Shop {...catalog} look={look} shelfStock={shelves} hasEquipment={units.length > 0} openCart={params.cart === "open"} openItem={one(params.item)} />;
+  return <Shop {...catalog} look={look} shelfStock={shelves} hasEquipment={units.length > 0} hasService={service} openCart={params.cart === "open"} openItem={one(params.item)} />;
 }

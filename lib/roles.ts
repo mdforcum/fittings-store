@@ -180,6 +180,14 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} billed work order ${String(d.number ?? "")}${d.customer ? ` to ${String(d.customer)}` : ""} for $${(Number(d.total_cents ?? 0) / 100).toFixed(2)} (invoice ${String(d.invoice ?? "")})`;
     case "service_settings":
       return `${who} set the shop's labor rate to $${(Number(d.labor_rate_cents ?? 0) / 100).toFixed(2)} an hour${d.tax_labor ? ", with sales tax on labor" : ""}`;
+    case "service_listing": {
+      const where = d.on_backroad && d.on_dealer_site ? "on Backroad Iron and on your own website" : d.on_backroad ? "on Backroad Iron" : d.on_dealer_site ? "on your own website" : "";
+      return where ? `${who} set ${String(d.shop ?? "the shop")} to take service requests ${where}` : `${who} switched off service requests for ${String(d.shop ?? "the shop")}`;
+    }
+    case "service_request_started":
+      return `${who} wrote up service request ${String(d.request ?? "")} from ${String(d.name ?? "a customer")} as an estimate${d.machine ? `: ${String(d.machine)}` : ""}`;
+    case "service_request_passed":
+      return `${who} passed on service request ${String(d.request ?? "")} from ${String(d.name ?? "a customer")}: ${String(d.why ?? "")}`;
     case "equip_added":
       return `${who} added a unit to equipment: ${String(d.unit ?? "")}${d.stock_number ? ` (${String(d.stock_number)})` : ""}`;
     case "equip_changed":

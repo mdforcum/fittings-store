@@ -48,11 +48,21 @@ import { cardFee, getStripe } from "@/lib/payments";
 import { LABELS_KEY } from "@/lib/labels";
 import { locationShipFrom, mainLocationId } from "@/lib/operations";
 import { ActionError, dealerContacts, opsStatus, runOps } from "@/lib/operations-server";
+import { readRequest } from "@/lib/service-requests";
 import { T, adminDb, env, getConfig, json, setConfig } from "@/lib/server";
 import { buyLabel, freshLabelUrl, getRates } from "@/lib/shippo";
 import { isTestShop, testShopProblem } from "@/lib/test-shop";
 
 export const dynamic = "force-dynamic";
+
+/** Every dealer's service requests, for Backroad Iron's own staff: who asked, which shop they picked, and what the shop did. */
+async function serviceRequestsForStaff(db: ReturnType<typeof adminDb>): Promise<AdminData["service_requests"]> {
+  const r = await db.from("fittings_service_requests").select("*").order("id", { ascending: false }).limit(200);
+  if (r.error || !(r.data ?? []).length) return [];
+  const [ds, ls] = await Promise.all([db.from("fittings_dealers").select("id, name"), db.from("fittings_locations").select("id, name")]);
+  const name = (rows: unknown, id: unknown) => String(((rows ?? []) as Array<{ id: string; name: string }>).find((x) => x.id === id)?.name ?? "");
+  return ((r.data ?? []) as Array<Record<string, unknown>>).map((row) => ({ ...readRequest(row), dealer_name: name(ds.data, row.dealer_id), shop_name: name(ls.data, row.location_id) }));
+}
 
 /** The database change this action needs hasn't been run yet (missing function or column). */
 const notSetUp = (e: { code?: string; message?: string }) =>
@@ -200,6 +210,7 @@ async function loadData(db: SupabaseClient): Promise<AdminData> {
       shipments: shippedBy.get(ord.id) ?? [],
     })),
     quotes: q.error ? [] : ((q.data ?? []) as QuoteRequest[]),
+    service_requests: await serviceRequestsForStaff(db),
     held: heldMap(h.error ? [] : (h.data as Array<{ product_id: unknown; held: unknown }>)),
     places: placesReady
       ? {
