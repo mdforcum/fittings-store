@@ -19,6 +19,7 @@ export default function Receipt({ sale, pos, dealerName, me, change, call, onDat
   const number = saleNumber(shop?.code ?? "", sale.id);
   const split = lineTotals(sale.lines);
   const service = sale.work_order_id !== null;
+  const charged = sale.lines.some((l) => l.kind !== "part");
 
   async function voidIt() {
     setBusy(true);
@@ -83,7 +84,7 @@ export default function Receipt({ sale, pos, dealerName, me, change, call, onDat
         <table>
           <thead>
             <tr>
-              <th scope="col">{service ? "Work and parts" : "Part"}</th>
+              <th scope="col">{service || charged ? "Work and parts" : "Part"}</th>
               <th scope="col">Qty</th>
               <th scope="col">Each</th>
               <th scope="col">Amount</th>
@@ -106,7 +107,7 @@ export default function Receipt({ sale, pos, dealerName, me, change, call, onDat
           </tbody>
         </table>
         <dl className="pos-totals">
-          {service && split.labor > 0 && (
+          {split.labor > 0 && (
             <div>
               <dt>Labor</dt>
               <dd>{money(split.labor)}</dd>

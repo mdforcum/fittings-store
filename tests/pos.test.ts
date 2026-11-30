@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { chargeAmount, saleTotals, type ChargeLine } from "../lib/pos.ts";
 import { test } from "node:test";
 import {
   CONSENT_WORDS, NEEDS_ACCOUNT, NO_RATE, POS_DEFAULTS, addressLine, leftBySellersCount, readOversell, shelfProblem, shortAt, addDays, aging, agingLabels, changeDue, customerRow, dayIn, money, owedOn, parseMoney, parseRate, paymentProblem, rateComing, rateOn, rateText,
@@ -206,4 +207,24 @@ test("selling past the count needs the seller's own shelf count", () => {
   assert.match(shelfProblem(line(1, 0, true), [{ product_id: "cap", counted: 9 }]) ?? "", /^Cap was sold past its shelf count and is waiting for a manager/);
   assert.match(saleError("count pending for cap"), /waiting for a manager to set the true count/);
   assert.match(saleError("count too low for cap"), /lower than the number you are selling/);
+});
+
+test("a counter sale with labor and other charges: tax only on parts and on charges marked taxed", () => {
+  const parts = [{ product_id: "ring", qty: 2, price_cents: 50 }];
+  const charges: ChargeLine[] = [
+    { kind: "labor", description: "Hook up", qty: 1.5, price_cents: 9500, taxable: false, no_charge: false },
+    { kind: "other", description: "Shop supplies", qty: 1, price_cents: 500, taxable: true, no_charge: false },
+    { kind: "labor", description: "Goodwill", qty: 1, price_cents: 9500, taxable: true, no_charge: true },
+  ];
+  const t = saleTotals(parts, charges, true, 0.0725);
+  assert.deepEqual(t, { parts_cents: 100, labor_cents: 14250, other_cents: 500, taxable_cents: 600, subtotal_cents: 14850, tax_cents: 44, total_cents: 14894 });
+  // No tax: nothing is taxable, nothing is figured.
+  assert.equal(saleTotals(parts, charges, false, 0.0725).taxable_cents, 0);
+  assert.equal(saleTotals(parts, charges, false, 0.0725).total_cents, 14850);
+  // Hours to the cent: a third of an hour is not a thing, but 0.25 is.
+  assert.equal(chargeAmount({ qty: 0.25, price_cents: 9500, no_charge: false }), 2375);
+  assert.equal(chargeAmount({ qty: 2, price_cents: 9500, no_charge: true }), 0);
+  // Parts alone come out the same as before.
+  assert.deepEqual(totals(parts, true, 0.0725), { subtotal_cents: 100, tax_cents: 7, total_cents: 107 });
+  assert.equal(saleTotals(parts, [], true, 0.0725).total_cents, 107);
 });

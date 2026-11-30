@@ -7,11 +7,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DealerSession } from "./dealer-session";
 import {
-  CONSENT_FIELDS, CONSENT_WORDING, CONSENT_WORDS, EXEMPT_REASONS, NO_RATE, OVERSELL_NOT_SET_UP, RECORD_FIELDS, PAY_KINDS, POS_NOT_SET_UP, aging, readOversell, type Oversell, type ShelfCount, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
-  saleError, saleNumber, settingsProblem, totals, addDays, type Customer, type ExemptReason, type PayKind, type Payment, type PosSettings, type Sale, type TaxRate,
+  CHARGES_NOT_SET_UP, CONSENT_FIELDS, CONSENT_WORDING, CONSENT_WORDS, EXEMPT_REASONS, NO_RATE, OVERSELL_NOT_SET_UP, RECORD_FIELDS, PAY_KINDS, POS_NOT_SET_UP, aging, readOversell, type Oversell, type ShelfCount, customerRow, dayIn, okDay, owedOn, parseRate, paymentProblem, posKey, rateOn, readCustomer, readRates, readSale, readSettings, report,
+  saleError, saleNumber, saleTotals, settingsProblem, totals, addDays, type ChargeLine, type Customer, type ExemptReason, type PayKind, type Payment, type PosSettings, type Sale, type TaxRate,
 } from "./pos";
 import { DRAWERS_NOT_SET_UP, MOVE_KINDS, NEEDS_DRAWER, drawerError, readDrawer, type Drawer, type MoveKind } from "./pos-drawers";
 import { RECORDS_NOT_SET_UP, contactRow, machineRow, noteProblem, readContact, readMachine, readNote, type CustomerRecord } from "./pos-records";
+import { lineFor, readServiceSettings, serviceKey } from "./service";
 import { getConfig, json, setConfig } from "./server";
 
 type Payload = Record<string, unknown>;
@@ -49,6 +50,8 @@ export type PosData = {
   drawers: Drawer[];
   /** True once supabase/add-pos-drawers.sql has run. */
   drawer_ready: boolean;
+  /** Labor and other charges can go on a counter sale (supabase/add-pos-charges.sql), at the shop's labor rate. */
+  charges: { ready: boolean; labor_rate_cents: number; tax_labor: boolean };
 };
 
 /** This dealer's drawers with the cash in each and its cash moves. */
@@ -113,7 +116,10 @@ async function loadPos(db: SupabaseClient, s: DealerSession): Promise<PosData> {
   const settings = readSettings(await getConfig(db, posKey(s.dealer.id)));
   const today = dayIn(settings.time_zone, new Date());
   const shops = await myShops(db, s);
-  const off: PosData = { ready: false, settings, today, locations: shops, rates: [], customers: [], sales: [], oversells: [], oversell_ready: false, drawers: [], drawer_ready: false };
+  const [svcRaw, chargesOn] = await Promise.all([getConfig(db, serviceKey(s.dealer.id)), db.rpc("fittings_pos_charges_ready")]);
+  const svc = readServiceSettings(svcRaw);
+  const charges = { ready: !chargesOn.error && chargesOn.data === true, labor_rate_cents: svc.labor_rate_cents, tax_labor: svc.tax_labor };
+  const off: PosData = { ready: false, settings, today, locations: shops, rates: [], customers: [], sales: [], oversells: [], oversell_ready: false, drawers: [], drawer_ready: false, charges };
   const [over, drawers, got, cu, tr] = await Promise.all([
     pendingOversells(db, s.dealer.id),
     loadDrawers(db, s.dealer.id, new Date(Date.now() - RECENT_DAYS * 86400_000).toISOString()),
@@ -137,6 +143,7 @@ async function loadPos(db: SupabaseClient, s: DealerSession): Promise<PosData> {
     oversell_ready: over.ready,
     drawers: drawers.rows,
     drawer_ready: drawers.ready,
+    charges,
   };
 }
 
@@ -161,10 +168,23 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     const shop = shops.find((l) => l.id === a.location_id);
     if (!shop) return bad("That isn't one of your shops.", 403);
     const raw = Array.isArray(a.lines) ? (a.lines as Payload[]) : [];
-    if (!raw.length) return bad("Add at least one part.");
-    if (raw.length > 100) return bad("Ring up to 100 lines on one sale.");
+    const rawCharges = Array.isArray(a.charges) ? (a.charges as Payload[]) : [];
+    if (!raw.length && !rawCharges.length) return bad("Add at least one part.");
+    if (raw.length + rawCharges.length > 100) return bad("Ring up to 100 lines on one sale.");
+    // Labor and other charges follow the same rules as on a work order: labor at the shop's rate,
+    // and only a manager changes a rate or marks one as not charged.
+    const charges: ChargeLine[] = [];
+    if (rawCharges.length) {
+      const svc = readServiceSettings(await getConfig(db, serviceKey(s.dealer.id)));
+      for (const c of rawCharges) {
+        const built = lineFor({ kind: c?.kind === "labor" ? "labor" : c?.kind === "other" ? "other" : "", description: c?.description, qty: c?.qty, price: c?.price, taxable: c?.taxable, no_charge: c?.no_charge, tech_name: who }, { manager }, svc, null);
+        if ("problem" in built) return bad(built.problem.replace("under Service settings", "under Service, Service settings"));
+        const l = built.line as { kind: "labor" | "other"; description: string; qty: number; price_cents: number; taxable: boolean; no_charge: boolean };
+        charges.push({ kind: l.kind, description: l.description, qty: l.qty, price_cents: l.price_cents, taxable: l.taxable, no_charge: l.no_charge });
+      }
+    }
     const ids = [...new Set(raw.map((l) => str(l?.product_id, 80)))];
-    const pr = await db.from("fittings_products").select("id, name, price_cents").in("id", ids);
+    const pr = ids.length ? await db.from("fittings_products").select("id, name, price_cents").in("id", ids) : { data: [], error: null };
     if (pr.error) return bad("The catalog could not be read. Try again.");
     const priced = new Map(((pr.data ?? []) as Array<{ id: string; name: string; price_cents: number | null }>).map((p) => [p.id, p]));
     const lines: Array<{ product_id: string; qty: number; price_cents: number }> = [];
@@ -204,7 +224,7 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
       rate = rateOn(readRates(tr.data), shop.id, today)?.rate ?? null;
       if (rate === null) return bad(NO_RATE, 409);
     }
-    const sum = totals(lines, taxed, rate);
+    const sum = charges.length ? saleTotals(lines, charges, taxed, rate) : totals(lines, taxed, rate);
     const payments: Payment[] = (Array.isArray(a.payments) ? (a.payments as Payload[]) : []).map((p) => ({ kind: p?.kind as PayKind, amount_cents: typeof p?.amount_cents === "number" ? p.amount_cents : 0, ref: str(p?.ref, 60) }));
     const problem = paymentProblem(payments, sum.total_cents, settings, customer);
     if (problem) return bad(problem);
@@ -223,14 +243,15 @@ export async function runPos(db: SupabaseClient, s: DealerSession, action: strin
     const r = await db.rpc("fittings_pos_sale", {
       p_dealer: s.dealer.id, p_location: shop.id, p_lines: lines, p_customer: customer?.id ?? null, p_taxed: taxed, p_exempt_reason: reason, p_exempt_note: exemptNote,
       p_payments: payments, p_terms_default: settings.terms_days, p_day: today, p_by: s.user.id, p_by_name: who, p_note: str(a.note, 200),
-      ...(counts.length ? { p_oversold: counts } : {}),
+      ...(counts.length || charges.length ? { p_oversold: counts } : {}),
+      ...(charges.length ? { p_charges: charges.map((c) => ({ ...c, tech_name: c.kind === "labor" ? who : "" })) } : {}),
     });
-    if (r.error) return bad(counts.length && missing(r.error) ? OVERSELL_NOT_SET_UP : saleError(r.error.message), 409);
+    if (r.error) return bad(missing(r.error) ? (charges.length ? CHARGES_NOT_SET_UP : counts.length ? OVERSELL_NOT_SET_UP : saleError(r.error.message)) : saleError(r.error.message), 409);
     const out = r.data as { id: number; total_cents: number; tax_cents: number; paid_cents: number; owed_cents: number; oversold?: Array<{ product_id: string; system_qty: number; sold_qty: number; counted_qty: number }> };
     // Each part sold past its count is its own line on the record, for the manager.
     for (const o of out.oversold ?? [])
       await h.log("pos_oversell", { location_id: shop.id, detail: { sale_id: out.id, number: saleNumber(shop.code, out.id), product_id: o.product_id, name: priced.get(o.product_id)?.name ?? o.product_id, system_qty: o.system_qty, sold_qty: o.sold_qty, counted_qty: o.counted_qty } });
-    await h.log("pos_sale", { location_id: shop.id, detail: { sale_id: out.id, number: saleNumber(shop.code, out.id), total_cents: out.total_cents, tax_cents: out.tax_cents, owed_cents: out.owed_cents, taxed, exempt_reason: reason, customer: customer?.name ?? "", price_changes: changed.slice(0, 20) } });
+    await h.log("pos_sale", { location_id: shop.id, detail: { sale_id: out.id, number: saleNumber(shop.code, out.id), total_cents: out.total_cents, tax_cents: out.tax_cents, owed_cents: out.owed_cents, taxed, exempt_reason: reason, customer: customer?.name ?? "", price_changes: changed.slice(0, 20), ...(charges.length ? { charges: charges.map((c) => ({ kind: c.kind, what: c.description, qty: c.qty, price_cents: c.price_cents, no_charge: c.no_charge })).slice(0, 20) } : {}) } });
     return json({ ok: true, result: { sale_id: out.id, ...(await fresh()), stock: await h.stock() } });
   }
 

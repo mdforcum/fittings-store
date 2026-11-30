@@ -142,6 +142,28 @@ export function totals(lines: CartLine[], taxed: boolean, rate: number | null): 
   return { subtotal_cents: subtotal, tax_cents: tax, total_cents: subtotal + tax };
 }
 
+/** Labor or another charge on a counter sale: not a part, so nothing comes off a shelf for it. */
+export type ChargeLine = { kind: "labor" | "other"; description: string; qty: number; price_cents: number; taxable: boolean; no_charge: boolean };
+export const CHARGES_NOT_SET_UP = "Labor and other charges at the counter aren't switched on yet. Ring them on a work order for now, or email Backroad Iron.";
+
+/** What a charge comes to: hours or how many, times the price, to the cent. Nothing when it isn't charged. */
+export const chargeAmount = (c: Pick<ChargeLine, "qty" | "price_cents" | "no_charge">) => (c.no_charge ? 0 : Math.round(c.qty * c.price_cents));
+
+/**
+ * A sale with parts and charges. Parts always have sales tax figured on them;
+ * a charge only when it is marked taxed. Half a cent rounds up, the same as
+ * the database does it.
+ */
+export function saleTotals(parts: CartLine[], charges: ChargeLine[], taxed: boolean, rate: number | null): Totals & { parts_cents: number; labor_cents: number; other_cents: number; taxable_cents: number } {
+  const parts_cents = parts.reduce((n, l) => n + l.qty * l.price_cents, 0);
+  const labor_cents = charges.filter((c) => c.kind === "labor").reduce((n, c) => n + chargeAmount(c), 0);
+  const other_cents = charges.filter((c) => c.kind === "other").reduce((n, c) => n + chargeAmount(c), 0);
+  const subtotal = parts_cents + labor_cents + other_cents;
+  const taxable = taxed ? parts_cents + charges.filter((c) => c.taxable).reduce((n, c) => n + chargeAmount(c), 0) : 0;
+  const tax = taxed && rate ? Math.floor((taxable * Math.round(rate * 100000) + 50000) / 100000) : 0;
+  return { parts_cents, labor_cents, other_cents, taxable_cents: taxable, subtotal_cents: subtotal, tax_cents: tax, total_cents: subtotal + tax };
+}
+
 export const money = (cents: number) => `${cents < 0 ? "-" : ""}$${(Math.abs(cents) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
 /** "12.50" or "12" typed at the counter, as cents; null when it isn't money. */
 export function parseMoney(text: string): number | null {

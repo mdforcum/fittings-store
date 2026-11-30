@@ -154,6 +154,19 @@ try {
     const back = (await post(M, { action: "stock.load" })).body?.result?.stock?.onhand?.[part.id]?.[shop.id];
     check("a void puts the part back", back === before, `${before} -> ${back}`);
   }
+  // Labor and other charges at the counter (supabase/add-pos-charges.sql): once switched on, ring one charge and void it.
+  const chargesOn = (await post(M, { action: "pos.load" })).body?.result?.pos?.charges;
+  check("the counter says whether labor and other charges are switched on", typeof chargesOn?.ready === "boolean", JSON.stringify(chargesOn ?? {}));
+  if (chargesOn?.ready && shop) {
+    const sold = await post(M, { action: "pos.sale", location_id: shop.id, lines: [], charges: [{ kind: "other", description: "Live check charge", qty: "1", price: "1" }], taxed: false, exempt_reason: "other", exempt_note: "Live check", payments: [{ kind: "cash", amount_cents: 100 }], expect_total_cents: 100 });
+    const id = sold.body?.result?.sale_id;
+    const line = (sold.body?.result?.pos?.sales ?? []).find((x) => x.id === id)?.lines?.[0];
+    check("a charge with no part rings up on its own", sold.status === 200 && line?.kind === "other" && line?.name === "Live check charge", `${sold.status} ${sold.body?.message ?? ""}`);
+    if (id) {
+      const v = await post(M, { action: "pos.void", sale_id: id, reason: "Live check" });
+      check("and voids, with nothing to put back on a shelf", v.status === 200, `${v.status} ${v.body?.message ?? ""}`);
+    }
+  }
 
   // A customer record: address, a contact, a machine and a note are all there to use.
   const pat = ((await post(M, { action: "pos.load" })).body?.result?.pos?.customers ?? [])[0];

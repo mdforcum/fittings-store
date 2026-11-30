@@ -739,6 +739,74 @@ try {
   await clickText("Show the last 60", S); await sleep(700);
   t = await text(S);
   check("Who did what tells the counter's story in plain words", t.includes("Kim rang up counter sale MCD-000101 for $21.45") && t.includes("Doc rang up counter sale MCD-000102 to Dale Farmer for $3.00, $2.00 on account, no sales tax") && t.includes("Kim took $5.00 on account from Dale Farmer") && t.includes("Doc voided counter sale MCD-000101: Rang the wrong hose end") && t.includes("Doc set the sales tax rate to 7.25% from") && t.includes("Kim sold 3 of Hose end past the shelf count on sale MCD-0001") && t.includes("the count said 2, Kim counted 4 on the shelf") && t.includes("Doc set the count of Hose end to 2 after it was sold past the shelf count by Kim: Found one behind the bin") && t.includes("Kim opened a cash drawer with $100.00") && t.includes("Kim paid $5.00 out of the cash drawer: Lunch for the crew") && t.includes("Kim closed a cash drawer: counted $96.00, short by $1.00 (Gave wrong change)") && t.includes("Doc checked Kim's closed cash drawer: Talked with Kim"), t.slice(t.indexOf("past the shelf"), t.indexOf("past the shelf") + 400));
+  // ---- Labor and other charges at the counter (supabase/add-pos-charges.sql).
+  {
+    const before = db.fittings_pos_sales.length;
+    await openCounter(S);
+    check("before it is switched on, the counter offers no labor or charges", !(await pos(S)).includes("Add labor"));
+    // (Before the SQL, the database has no sale that takes charges; the server's answer to that, CHARGES_NOT_SET_UP, is covered by the unit tests' wording and the live check.)
+    check("and the page data says charges aren't switched on", (await post(S, { action: "pos.load" })).body.result.pos.charges.ready === false);
+    // The fake database: the sale with charges, as add-pos-charges.sql writes it.
+    rpcs.fittings_pos_charges_ready = () => true;
+    const plain = rpcs.fittings_pos_sale;
+    rpcs.fittings_pos_sale = (a) => {
+      if (!a.p_charges) return plain(a);
+      const parts = (a.p_lines ?? []).map((l) => { const p = db.fittings_products.find((x) => x.id === l.product_id); if (!p) throw new Error("no such part"); return { kind: "part", product_id: p.id, name: p.name, part_number: p.part_number ?? "", qty: l.qty, price_cents: l.price_cents, amount_cents: l.qty * l.price_cents, taxable: true, no_charge: false, tech_name: "" }; });
+      const ch = a.p_charges.map((c) => { if (!["labor", "other"].includes(c.kind)) throw new Error("bad charge"); return { kind: c.kind, product_id: null, name: c.description, part_number: "", qty: c.qty, price_cents: c.price_cents, amount_cents: c.no_charge ? 0 : Math.round(c.qty * c.price_cents), taxable: c.taxable, no_charge: c.no_charge === true, tech_name: c.tech_name ?? "" }; });
+      const lines = [...parts, ...ch];
+      if (!lines.length) throw new Error("add at least one part");
+      const sub = lines.reduce((n, l) => n + l.amount_cents, 0);
+      let taxable = lines.filter((l) => l.taxable).reduce((n, l) => n + l.amount_cents, 0), rate = 0, tax = 0;
+      if (a.p_taxed) { const r = db.fittings_tax_rates.filter((x) => x.location_id === a.p_location && x.effective_from <= a.p_day)[0]; if (!r) throw new Error("no tax rate"); rate = Number(r.rate); tax = Math.round(taxable * rate); } else taxable = 0;
+      const total = sub + tax, paid = a.p_payments.reduce((n, p) => n + p.amount_cents, 0);
+      if (paid > total) throw new Error("paid too much");
+      if (total - paid > 0 && !a.p_customer) throw new Error("pick a customer for the account");
+      for (const l of parts) { const o = db.fittings_onhand.find((x) => x.product_id === l.product_id && x.location_id === a.p_location); if ((o?.qty ?? 0) < l.qty) throw new Error(`only ${o?.qty ?? 0} of ${l.product_id} on this shelf`); o.qty -= l.qty; }
+      const id = Math.max(0, ...db.fittings_pos_sales.map((x) => x.id)) + 1;
+      db.fittings_pos_sales.push({ id, dealer_id: a.p_dealer, location_id: a.p_location, customer_id: a.p_customer, customer_name: "", lines, subtotal_cents: sub, taxed: a.p_taxed, tax_rate: rate, tax_cents: tax, total_cents: total, taxable_cents: a.p_taxed ? taxable : 0, exempt_reason: a.p_taxed ? "" : a.p_exempt_reason, exempt_note: "", terms_days: 0, due_on: null, sold_on: a.p_day, counter_sale_id: null, rung_by: a.p_by, rung_by_name: a.p_by_name, note: a.p_note, work_order_id: null, voided_at: null, voided_by: "", void_reason: "", created_at: NOW() });
+      for (const p of a.p_payments) db.fittings_pos_payments.push({ id: Math.max(0, ...db.fittings_pos_payments.map((x) => x.id)) + 1, dealer_id: a.p_dealer, sale_id: id, kind: p.kind, amount_cents: p.amount_cents, ref: p.ref ?? "", on_account: false, taken_by: a.p_by, taken_by_name: a.p_by_name, drawer_id: null, created_at: NOW() });
+      return { id, subtotal_cents: sub, tax_cents: tax, tax_rate: rate, total_cents: total, paid_cents: paid, owed_cents: total - paid, due_on: null, oversold: [] };
+    };
+    db.fittings_private_config.push({ key: `service:${MCD}`, value: { labor_rate_cents: 9500, tax_labor: false }, updated_at: NOW() });
+    await openCounter(S);
+    t = await pos(S);
+    check("once switched on, a new sale offers labor and another charge", t.includes("Add labor") && t.includes("Add another charge") && t.includes("Find a part to start the sale, or add labor or another charge."), t.slice(0, 400));
+    const ringBefore = db.fittings_onhand.find((x) => x.product_id === "ring" && x.location_id === MSHOP).qty;
+    await scan(S, "OR-5");
+    await clickText("Add labor", S); await sleep(300);
+    t = await pos(S);
+    check("the labor form says the shop rate and that labor has no sales tax here", t.includes("Rate for an hour, in dollars (blank: the shop rate, $95.00)") && t.includes("No sales tax on labor, as the shop's Service settings say."), t.slice(-600));
+    await clickText("Add this labor", S); await sleep(200);
+    check("labor needs to say what the work was", (await pos(S)).includes("Say what the work was."));
+    await byLabel(S, "What was the work?", "Hook up a trailer plug"); await byLabel(S, "Hours", "1.5");
+    await clickText("Add this labor", S); await sleep(300);
+    await clickText("Add another charge", S); await sleep(300);
+    await byLabel(S, "What is it for?", "Shop supplies"); await byLabel(S, "Price of one, in dollars", "5");
+    await S.evaluate(() => [...document.querySelectorAll(".pos .pos-check")].find((x) => x.innerText.includes("Figure sales tax on this charge")).querySelector("input").click());
+    await clickText("Add this charge", S); await sleep(300);
+    t = await pos(S);
+    check("the charges are on the sale with what each comes to, and the tax only on the part and the supplies", t.includes("Labor: Hook up a trailer plug 1.5 hr at $95.00 an hour · no sales tax $142.50") && t.includes("Shop supplies 1 at $5.00 · taxed $5.00") && t.includes("Labor $142.50") && t.includes("Other charges $5.00") && t.includes("Sales tax (7.25% on $5.50) $0.40") && t.includes("Total $148.40"), t.slice(-700));
+    await clickText("Take payment", S); await sleep(400);
+    await clickText("Finish sale", S); await sleep(1200);
+    const sale = db.fittings_pos_sales.at(-1);
+    check("the sale goes through with the charges on it and the part off the shelf", db.fittings_pos_sales.length === before + 1 && sale.total_cents === 14840 && sale.taxable_cents === 550 && sale.lines.map((l) => l.kind).join() === "part,labor,other" && sale.lines[1].tech_name === "Doc" && sale.lines[1].price_cents === 9500 && db.fittings_onhand.find((x) => x.product_id === "ring" && x.location_id === MSHOP).qty === ringBefore - 1, JSON.stringify(sale.lines));
+    t = await pos(S);
+    check("the receipt lists the work and parts, with labor and other charges in the totals", t.includes("Work and parts") && t.includes("Labor: Hook up a trailer plug") && t.includes("Shop supplies") && t.includes("Labor $142.50") && t.includes("Other charges $5.00") && t.includes("Sales tax (7.25% on $5.50)"), t.slice(0, 700));
+    check("ringing charges goes on the dealer's record", events("pos_sale").at(-1).detail.charges?.length === 2);
+    // A worker: labor only at the shop rate, and no way to waive a charge.
+    const K = await signIn("kim@mccormick.example", 390);
+    r = await post(K, { action: "pos.sale", location_id: MSHOP, lines: [], charges: [{ kind: "labor", description: "Diagnose", qty: "0.5", price: "200", no_charge: true }], taxed: false, exempt_reason: "farm", payments: [{ kind: "cash", amount_cents: 4750 }], expect_total_cents: 4750 });
+    const k = db.fittings_pos_sales.at(-1);
+    check("a worker's labor goes on at the shop rate and can't be waived, whatever is sent", r.status === 200 && k.total_cents === 4750 && k.lines[0].price_cents === 9500 && k.lines[0].no_charge === false && k.lines[0].tech_name === "Kim", JSON.stringify(r.body?.message ?? k.lines));
+    r = await post(K, { action: "pos.sale", location_id: MSHOP, lines: [], charges: [{ kind: "other", description: "", qty: "1", price: "5" }], taxed: false, exempt_reason: "farm", payments: [] });
+    check("a charge with nothing written is refused in plain words", r.status === 400 && r.body.message === "Say what the charge is for.");
+    db.fittings_private_config.find((c) => c.key === `service:${MCD}`).value.labor_rate_cents = 0;
+    r = await post(K, { action: "pos.sale", location_id: MSHOP, lines: [], charges: [{ kind: "labor", description: "Diagnose", qty: "1" }], taxed: false, exempt_reason: "farm", payments: [] });
+    check("with no labor rate set, a worker's labor is refused and says where a manager sets it", r.status === 400 && r.body.message === "A manager needs to set the shop's labor rate first, under Service, Service settings.", JSON.stringify(r.body));
+    db.fittings_private_config.find((c) => c.key === `service:${MCD}`).value.labor_rate_cents = 9500;
+    await K.close();
+  }
+
   // ---- Test shops (supabase/add-test-shops.sql).
   const NOTICE = "This is a test shop. Nothing sold or counted here is real.";
   check("a real dealer's page carries no test shop notice", !(await text(S)).includes(NOTICE));

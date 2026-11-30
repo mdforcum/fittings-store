@@ -206,8 +206,8 @@ end; $$;
 -- Voiding a sale. A counter sale's parts go back on the shelf. A work order's
 -- invoice (supabase/add-service.sql) moves no stock: its parts came off the shelf
 -- when they were pulled for the job, and they stay on the work order, which
--- reopens. This same definition is in add-pos-oversell.sql and add-service.sql,
--- so it does not matter which file ran last.
+-- reopens. This same definition is in add-pos-oversell.sql, add-service.sql and
+-- add-pos-charges.sql, so it does not matter which file ran last.
 create or replace function shop.fittings_pos_void(p_dealer uuid, p_sale bigint, p_reason text, p_by uuid, p_by_name text)
 returns void language plpgsql set search_path = shop, public as $$
 declare
@@ -227,6 +227,7 @@ begin
       select l->>'product_id', s.location_id,
         (l->>'qty')::integer - coalesce((select o.sold_qty - o.system_qty from fittings_pos_oversells o where o.sale_id = s.id and o.product_id = l->>'product_id' and o.settled_at is null), 0)
       from jsonb_array_elements(s.lines) l
+      where l->>'product_id' is not null
     on conflict (product_id, location_id) do update set qty = fittings_onhand.qty + excluded.qty, updated_at = now();
     perform set_config('shop.move_kind', '', true);
     perform set_config('shop.move_note', '', true);

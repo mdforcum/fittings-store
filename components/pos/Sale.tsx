@@ -4,12 +4,16 @@
 // come from the server; this screen only shows what the server will charge.
 import { useMemo, useState } from "react";
 import {
-  EXEMPT_REASONS, EXEMPT_WORDS, NO_RATE, PAY_WORDS, WAITING_ON_COUNT, addDays, changeDue, money, parseMoney, paymentProblem, rateOn, rateText, shelfProblem, shortAt, termsText, totals, type ExemptReason, type PayKind, type Payment,
+  EXEMPT_REASONS, EXEMPT_WORDS, NO_RATE, PAY_WORDS, WAITING_ON_COUNT, addDays, chargeAmount, changeDue, money, parseMoney, paymentProblem, rateOn, rateText, saleTotals, shelfProblem, shortAt, termsText, type ChargeLine, type ExemptReason, type PayKind, type Payment,
 } from "@/lib/pos";
 import { dayText, type Call, type Me, type PortalStock, type PosData } from "./types";
 
 type Line = { product_id: string; qty: number; price: string };
 type PayRow = { kind: PayKind; amount: string; ref: string };
+/** Labor or another charge as typed: kept as text until the sale is sent, so the server checks it the way a work order's line is checked. */
+type Charge = { key: number; kind: "labor" | "other"; description: string; qty: string; price: string; taxable: boolean; no_charge: boolean };
+const hoursOk = (t: string) => /^\d{1,3}(\.\d{1,2})?$/.test(t.trim()) && Number(t) > 0;
+const howManyOk = (t: string) => /^\d{1,4}(\.\d{1,2})?$/.test(t.trim()) && Number(t) > 0;
 
 export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: PosData; stock: PortalStock; me: Me; call: Call; onData: (r: Record<string, unknown>) => void; onDone: (r: Record<string, unknown>, change: number) => void }) {
   const [loc, setLoc] = useState(pos.locations[0]?.id ?? "");
@@ -29,6 +33,8 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
   const [adding, setAdding] = useState<{ name: string; phone: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [charges, setCharges] = useState<Charge[]>([]);
+  const [chargeForm, setChargeForm] = useState<Charge | null>(null);
 
   const byId = useMemo(() => new Map(stock.products.map((p) => [p.id, p])), [stock]);
   const have = (id: string) => stock.onhand[id]?.[loc] ?? 0;
@@ -62,7 +68,31 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
 
   const cart = lines.map((l) => ({ product_id: l.product_id, qty: l.qty, price_cents: parseMoney(l.price) ?? -1 }));
   const badPrice = cart.find((l) => l.price_cents < 0);
-  const sum = totals(cart.filter((l) => l.price_cents >= 0), taxed, rate?.rate ?? null);
+  const shopRate = pos.charges.labor_rate_cents;
+  /** A charge as the server will price it: labor at the shop's rate unless a manager typed another. */
+  const priced = (c: Charge): ChargeLine => ({ kind: c.kind, description: c.description, qty: Number(c.qty) || 0, price_cents: c.kind === "labor" && !(me.manager && c.price.trim()) ? shopRate : (parseMoney(c.price) ?? 0), taxable: c.kind === "labor" ? pos.charges.tax_labor : c.taxable, no_charge: me.manager && c.no_charge });
+  const sum = saleTotals(cart.filter((l) => l.price_cents >= 0), charges.map(priced), taxed, rate?.rate ?? null);
+
+  function newCharge(kind: "labor" | "other") {
+    setNote(null);
+    setChargeForm({ key: Date.now(), kind, description: "", qty: kind === "labor" ? "" : "1", price: "", taxable: false, no_charge: false });
+  }
+  function keepCharge() {
+    const c = chargeForm;
+    if (!c) return;
+    if (!c.description.trim()) return setNote(c.kind === "labor" ? "Say what the work was." : "Say what the charge is for.");
+    if (c.kind === "labor") {
+      if (!hoursOk(c.qty)) return setNote("Type the hours as a number, like 1.5.");
+      if (me.manager && c.price.trim() && parseMoney(c.price) === null) return setNote("Type the rate for an hour in dollars, like 95.");
+      if (!shopRate && !(me.manager && (c.price.trim() || c.no_charge))) return setNote(me.manager ? "Set the shop's labor rate under Service, Service settings, or type a rate here." : "A manager needs to set the shop's labor rate first, under Service, Service settings.");
+    } else {
+      if (!howManyOk(c.qty)) return setNote("Type how many, like 1.");
+      if (parseMoney(c.price) === null) return setNote("Type the price in dollars, like 25.");
+    }
+    setNote(null);
+    setCharges((cur) => [...cur, { ...c, description: c.description.trim().replace(/\s+/g, " ") }]);
+    setChargeForm(null);
+  }
 
   function pickCustomer(id: string) {
     setCustomerId(id);
@@ -88,7 +118,7 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
   const payProblem = paying ? paymentProblem(payments, sum.total_cents, pos.settings, customer ? { on_account: customer.on_account, credit_limit_cents: customer.credit_limit_cents, owed_cents: customer.owed_cents } : null) : null;
 
   function startPaying() {
-    if (!lines.length) return setNote("Add at least one part.");
+    if (!lines.length && !charges.length) return setNote("Add at least one part.");
     if (badPrice) return setNote(`Enter a price for ${byId.get(badPrice.product_id)?.name ?? "that part"}.`);
     if (taxed && !rate) return setNote(NO_RATE);
     if (!taxed && !reason) return setNote("Pick why there is no sales tax on this sale.");
@@ -112,6 +142,7 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
         // Send a price only when it differs from the price list (a manager's change).
         return l.price_cents === list ? { product_id: l.product_id, qty: l.qty } : { product_id: l.product_id, qty: l.qty, price_cents: l.price_cents };
       }),
+      ...(charges.length ? { charges: charges.map((c) => ({ kind: c.kind, description: c.description, qty: c.qty.trim(), price: c.price.trim(), taxable: c.taxable, no_charge: c.no_charge })) } : {}),
       customer_id: customerId || null,
       taxed,
       exempt_reason: taxed ? "" : reason,
@@ -142,10 +173,22 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
     <dl className="pos-totals">
       <div>
         <dt>Parts</dt>
-        <dd>{money(sum.subtotal_cents)}</dd>
+        <dd>{money(sum.parts_cents)}</dd>
       </div>
+      {sum.labor_cents > 0 && (
+        <div>
+          <dt>Labor</dt>
+          <dd>{money(sum.labor_cents)}</dd>
+        </div>
+      )}
+      {sum.other_cents > 0 && (
+        <div>
+          <dt>Other charges</dt>
+          <dd>{money(sum.other_cents)}</dd>
+        </div>
+      )}
       <div>
-        <dt>{taxed ? `Sales tax${rate ? ` (${rateText(rate.rate)})` : ""}` : "Sales tax"}</dt>
+        <dt>{taxed ? `Sales tax${rate ? ` (${rateText(rate.rate)}${sum.taxable_cents !== sum.subtotal_cents ? ` on ${money(sum.taxable_cents)}` : ""})` : ""}` : "Sales tax"}</dt>
         <dd>{taxed ? money(sum.tax_cents) : "None"}</dd>
       </div>
       <div className="pos-total">
@@ -269,9 +312,69 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
         </ul>
       )}
 
-      {lines.length === 0 ? (
-        <p className="empty">Nothing rung up yet. Find a part to start the sale.</p>
-      ) : (
+      {pos.charges.ready && (
+        <div className="inline pos-add-charge">
+          <button type="button" className="btn ghost" onClick={() => newCharge("labor")}>
+            Add labor
+          </button>
+          <button type="button" className="btn ghost" onClick={() => newCharge("other")}>
+            Add another charge
+          </button>
+        </div>
+      )}
+      {chargeForm && (
+        <fieldset className="pos-pay">
+          <legend>{chargeForm.kind === "labor" ? "Labor" : "Another charge"}</legend>
+          <label>
+            {chargeForm.kind === "labor" ? "What was the work?" : "What is it for?"}
+            <input className="field" value={chargeForm.description} maxLength={300} onChange={(e) => setChargeForm({ ...chargeForm, description: e.target.value })} placeholder={chargeForm.kind === "labor" ? "Hook up a trailer plug" : "Shop supplies, a part not in the catalog, work sent out"} />
+          </label>
+          <label>
+            {chargeForm.kind === "labor" ? "Hours" : "How many"}
+            <input className="field" inputMode="decimal" value={chargeForm.qty} maxLength={7} onChange={(e) => setChargeForm({ ...chargeForm, qty: e.target.value })} />
+          </label>
+          {chargeForm.kind === "labor" ? (
+            me.manager ? (
+              <label>
+                Rate for an hour, in dollars{shopRate ? ` (blank: the shop rate, ${money(shopRate)})` : ""}
+                <input className="field" inputMode="decimal" value={chargeForm.price} maxLength={9} onChange={(e) => setChargeForm({ ...chargeForm, price: e.target.value })} />
+              </label>
+            ) : (
+              <p className="hint">{shopRate ? `It goes on at the shop rate, ${money(shopRate)} an hour.` : "A manager needs to set the shop's labor rate first, under Service, Service settings."}</p>
+            )
+          ) : (
+            <>
+              <label>
+                Price of one, in dollars
+                <input className="field" inputMode="decimal" value={chargeForm.price} maxLength={10} onChange={(e) => setChargeForm({ ...chargeForm, price: e.target.value })} />
+              </label>
+              <label className="pos-check">
+                <input type="checkbox" checked={chargeForm.taxable} onChange={(e) => setChargeForm({ ...chargeForm, taxable: e.target.checked })} />
+                Figure sales tax on this charge
+              </label>
+            </>
+          )}
+          {chargeForm.kind === "labor" && <p className="hint">{pos.charges.tax_labor ? "Sales tax is figured on labor, as the shop's Service settings say." : "No sales tax on labor, as the shop's Service settings say."}</p>}
+          {me.manager && (
+            <label className="pos-check">
+              <input type="checkbox" checked={chargeForm.no_charge} onChange={(e) => setChargeForm({ ...chargeForm, no_charge: e.target.checked })} />
+              Don&apos;t charge for this
+            </label>
+          )}
+          <div className="inline">
+            <button type="button" className="btn" onClick={keepCharge}>
+              {chargeForm.kind === "labor" ? "Add this labor" : "Add this charge"}
+            </button>
+            <button type="button" className="btn ghost" onClick={() => { setChargeForm(null); setNote(null); }}>
+              Cancel
+            </button>
+          </div>
+        </fieldset>
+      )}
+
+      {lines.length === 0 && charges.length === 0 ? (
+        <p className="empty">Nothing rung up yet. Find a part to start the sale{pos.charges.ready ? ", or add labor or another charge" : ""}.</p>
+      ) : lines.length === 0 ? null : (
         <ul className="pos-lines">
           {lines.map((l) => {
             const p = byId.get(l.product_id);
@@ -320,6 +423,35 @@ export default function Sale({ pos, stock, me, call, onData, onDone }: { pos: Po
                   <strong>{cents === null ? "" : money(cents * l.qty)}</strong>
                 </div>
                 <button type="button" className="btn ghost" onClick={() => setQty(l.product_id, 0)}>
+                  Take off
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {charges.length > 0 && (
+        <ul className="pos-lines">
+          {charges.map((c) => {
+            const p = priced(c);
+            return (
+              <li key={c.key}>
+                <div className="pos-line-name">
+                  <strong>
+                    {c.kind === "labor" ? "Labor: " : ""}
+                    {c.description}
+                  </strong>
+                  <span className="hint">
+                    {c.kind === "labor" ? `${c.qty} hr at ${money(p.price_cents)} an hour` : `${c.qty} at ${money(p.price_cents)}`}
+                    {p.taxable ? " · taxed" : " · no sales tax"}
+                  </span>
+                </div>
+                <div className="pos-price">
+                  <span />
+                  <strong>{p.no_charge ? "No charge" : money(chargeAmount(p))}</strong>
+                </div>
+                <button type="button" className="btn ghost" onClick={() => setCharges((cur) => cur.filter((x) => x.key !== c.key))}>
                   Take off
                 </button>
               </li>
