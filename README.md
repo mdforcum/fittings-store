@@ -257,51 +257,56 @@ the parts and any other charges, the customer's OK, and the bill.
 Not built yet: a tech's time clock, printed work orders and estimates for a
 signature, warranty claims, and a "jobs to bill" tile on Home.
 
-## Service requests (`supabase/add-service-requests.sql`)
+## The Service page: a directory of repair shops (`supabase/add-service-shops.sql`)
 
-A person with a machine that needs work asks a shop for help at **`/service`**
-(a web address that starts with `service.`, like service.backroadiron.com, opens
-straight on it). It is the public front door to the Service tab.
+**`/service`** lists repair shops so a person can find one and reach it. A web
+address that starts with `service.` (like service.backroadiron.com) opens
+straight on it.
 
-- **Three steps.** Their ZIP code and whether the machine can get to a shop;
-  the shops to pick from; then the machine, what is wrong, how soon, up to four
-  photos, and a name with a phone or an email. What they type is kept on their
-  device until it is sent. Nothing goes anywhere until the last step.
-- **Which shops.** `fittings_service_shops_near()` lists the shops that said
-  yes, closest first, by straight-line miles between ZIP codes
-  (`add-zip-miles.sql`). When a distance isn't known none is shown. For a
-  machine that can't be moved, shops whose service truck comes out that far are
-  listed first. Backroad Iron suggests; the person picks. On a dealer's own
-  site only that dealer's shops are offered.
-- **A shop's switches** (Service settings, managers only, per shop): take
-  requests from Backroad Iron, take them from the dealer's own site, what the
-  shop works on, and whether it has a service truck and how far it goes. Both
-  switches start off. A shop needs a ZIP code on file to be switched on.
-- **Who gets the details.** Only the shop that was picked. The words the person
-  was shown are saved with the request, with the list of shops they were
-  offered. Photos are cleaned of where and on what they were taken and kept in
-  the private file store; the shop sees them through links that stop working
-  after a few hours.
-- **The shop's side.** Service, then Requests. *Write up an estimate* puts the
-  person in the shop's own customers (or uses the one already there with the
-  same phone or email, and the machine already on their record) and opens an
-  estimate with what they wrote. Every contact box on a new customer starts
-  unticked: asking for service is not agreeing to offers. A manager can *pass
-  on* a request with a reason. A request is answered once and kept as sent.
-- **Telling the shop.** A new request goes to the dealer's alert contacts
-  through the outbox (name, machine and urgency; never the person's phone or
-  email), the Service tab shows the count, and Home has a tile.
-- **Backroad Iron's view.** Back office, Dealers, Service requests: every
-  request, which shop was picked, and what the shop did. A request a shop passed
-  on needs someone to point the person to another shop.
-- **Limits.** Five requests a day from one phone or one email. A test shop is
-  never offered to the public and can't be sent a real request; its own
-  *Send this shop a practice request* button is how the live check exercises
-  the shop's side.
+It is a directory and nothing more. A person sees each listed shop's name,
+town, how far it is, what it works on, whether it has a service truck, and a
+phone to tap and an email to write. **They contact the shop themselves.** The
+page collects nothing about them, passes nothing along, and says so. It needs
+no script to work.
 
-Not built yet: paid priority placement for dealers (it will be labelled as paid
-wherever it shows), field service vendors who are not dealers, and letting the
-person know by email when a shop passes.
+- **The list.** `fittings_service_shops_near()` returns the listed shops,
+  closest to a ZIP code first, by straight-line miles between ZIP codes
+  (`add-zip-miles.sql`). With no ZIP code typed the shops are by name; when a
+  distance isn't known none is shown. For a machine that can't be moved, shops
+  whose service truck comes out that far are first. On a dealer's own site only
+  that dealer's shops show.
+- **A shop's listing** (Service, Service settings, managers only, per shop):
+  list on Backroad Iron, list on the dealer's own site, a phone and an email for
+  service (a blank phone uses the shop's own), what the shop works on, and
+  whether it has a service truck and how far it goes. Both switches start off.
+  A listed shop needs a ZIP code on file and some way to reach it.
+- **Never listed:** a test shop, or a shop that is closed.
+
+### Requests through the site: built, switched off (`supabase/add-service-requests.sql`)
+
+The code can also take a request on the page and hand it to the shop the person
+picked: the shop's Requests list, writing one up as an estimate, passing on
+one, photos, the alert to the shop, and a back office page of what happened.
+**It is off, and stays off until Backroad Iron decides to pass requests
+along.** Three things keep it off:
+
+1. The server takes and answers requests only when `SERVICE_REQUESTS=on` is set
+   where the site runs. It is not set. Without it the request address answers
+   "Requests aren't taken through this site", the Service tab has no Requests
+   list, and the back office has no Service requests page.
+2. `add-service-requests.sql` has not been run on the live database, so there
+   is no table for a request to land in.
+3. `/service` shows the directory, not the form.
+
+The tests keep it working for that day: `e2e/service-requests.mjs` runs the
+site both ways, and `supabase/test-service-requests.sql` checks the rules
+(a request is kept as sent, answered once, five a day from one phone or email,
+twenty an hour to one shop, never to a test shop). Before switching it on:
+the wording about who gets a person's details needs the attorney's eye, and
+someone has to own following up a request a shop passes on or never answers.
+
+Not built: Premier Partner placement (shops that pay to be listed first, marked
+as paid), and vendors that are not dealers.
 
 ## Equipment inventory (`supabase/add-equipment.sql`)
 
@@ -368,6 +373,7 @@ redeploy. See `.env.example`.
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | Optional. Send dealer alerts by text (Twilio). `TWILIO_FROM` is your Twilio number, like `+12175550100`. |
 | `CRON_SECRET` | Optional. Any long random string. Lets the Monday running-low job run (`vercel.json`). |
 | `SITE_URL` | Optional. The address used in alert links. Defaults to the production domain. |
+| `SERVICE_REQUESTS` | Leave unset. Set to `on` only when Backroad Iron decides to take repair requests through the site (and after `add-service-requests.sql` has run). Unset, `/service` is a directory of shops and every request is refused. |
 
 After Stripe's key is in place, open `/admin`, Settings, and press **Connect**
 next to "Stripe order reporting". That registers the webhook with Stripe and

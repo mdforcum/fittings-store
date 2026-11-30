@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  LISTING_OFF, MAX_SHOPS_SHOWN, consentWords, listingRow, matchCustomer, milesText, rankShops, readListing, readRequest, readShop, requestAlert, requestMachine, requestNote, requestNumber, requestProblem, requestRow, shopTitle, truckReach, truckText, zipOf,
+  LISTING_OFF, MAX_SHOPS_SHOWN, NO_CONTACT, consentWords, listingRow, matchCustomer, milesText, rankShops, readListing, readRequest, readShop, requestAlert, requestMachine, requestNote, requestNumber, requestProblem, requestRow, shopTitle, telHref, truckLine, truckReach, truckText, zipOf,
   type ShopOffer,
 } from "../lib/service-requests.ts";
 
 const SHOP = "11111111-1111-4111-8111-111111111111";
-const shop = (over: Record<string, unknown> = {}): ShopOffer => readShop({ location_id: SHOP, dealer_name: "McCormick Diesel", shop_name: "Main shop", city: "Sullivan", state: "IL", phone: "", works_on: "", truck: false, truck_miles: null, miles: 14.2, ...over });
+const shop = (over: Record<string, unknown> = {}): ShopOffer => readShop({ location_id: SHOP, dealer_name: "McCormick Diesel", shop_name: "Main shop", city: "Sullivan", state: "IL", phone: "", email: "", works_on: "", truck: false, truck_miles: null, miles: 14.2, ...over });
 const good = { location_id: SHOP, name: " Ann  Farmer ", phone: "217-555-0100", email: "", zip: "62565", machine_make: "Case IH", machine_model: "7120", machine_year: "1989", machine_hours: "6,120", problem: "Hydraulics slow when warm", urgency: "down", can_move: false };
 
 test("a ZIP code is five digits, with or without the extra four", () => {
@@ -52,6 +52,26 @@ test("a service truck reaches, is too far, or is one to ask about", () => {
   assert.equal(truckText(shop({ truck: true, truck_miles: 40 })), "Their service truck comes out this far");
   assert.equal(truckText(shop({ truck: true, truck_miles: 10 })), "Their service truck goes up to 10 miles");
   assert.equal(truckText(shop({ truck: true })), "Has a service truck. Ask if it comes out to you");
+});
+
+test("the directory says what is known about a truck, and no more", () => {
+  // No ZIP code typed yet: there is no distance to judge by.
+  assert.equal(truckLine(shop({ miles: null }), true), "");
+  assert.equal(truckLine(shop({ miles: null }), false), "No service truck");
+  assert.equal(truckLine(shop({ miles: null, truck: true }), true), "Has a service truck");
+  assert.equal(truckLine(shop({ miles: null, truck: true, truck_miles: 40 }), true), "Has a service truck that goes up to 40 miles");
+  // With a ZIP code it is the same as anywhere else.
+  assert.equal(truckLine(shop({ truck: true, truck_miles: 40 }), false), "Their service truck comes out this far");
+  assert.equal(truckLine(shop({ truck: true, truck_miles: 10 }), false), "Their service truck goes up to 10 miles");
+  assert.equal(truckLine(shop(), true), "");
+});
+
+test("a phone number becomes a link a phone can dial", () => {
+  assert.equal(telHref("217-555-0142"), "tel:+12175550142");
+  assert.equal(telHref("1 (217) 555-0142"), "tel:+12175550142");
+  assert.equal(telHref("555-0142"), "tel:5550142");
+  assert.equal(telHref("call us"), "");
+  assert.equal(telHref(""), "");
 });
 
 test("shops stay closest first, and the nearest is marked", () => {
@@ -143,9 +163,12 @@ test("the shop's alert names the job but not the person's phone or email", () =>
 });
 
 test("a shop's switches are checked", () => {
-  const ok = listingRow({ on_backroad: true, on_dealer_site: "yes", works_on: "  Tractors,   combines ", truck: true, truck_miles: "40" });
+  const ok = listingRow({ on_backroad: true, on_dealer_site: "yes", phone: " 217-555-0142 ", email: "service@shop.example", works_on: "  Tractors,   combines ", truck: true, truck_miles: "40" });
   assert.ok("row" in ok);
-  assert.deepEqual(ok.row, { on_backroad: true, on_dealer_site: false, works_on: "Tractors, combines", truck: true, truck_miles: 40 });
+  assert.deepEqual(ok.row, { on_backroad: true, on_dealer_site: false, phone: "217-555-0142", email: "service@shop.example", works_on: "Tractors, combines", truck: true, truck_miles: 40 });
+  const short = listingRow({ phone: "555" }), badMail = listingRow({ email: "service@" });
+  assert.ok("problem" in short && short.problem === "That phone number looks too short. Check it.");
+  assert.ok("problem" in badMail && badMail.problem === "That email doesn't look right. Check it.");
   // Miles mean nothing without a truck.
   const none = listingRow({ truck: false, truck_miles: "40" });
   assert.ok("row" in none && none.row.truck_miles === null);
@@ -160,6 +183,8 @@ test("a shop's switches are checked", () => {
 
 test("the database's refusals are said in plain words", () => {
   assert.equal(requestProblem("too many requests"), "You've sent several requests today. Email us and we'll help you from there.");
+  assert.equal(requestProblem("no way to reach the shop"), NO_CONTACT);
+  assert.equal(NO_CONTACT, "Add a phone number or an email for the shop, so people can reach it.");
   assert.equal(requestProblem("shop has too many requests"), "That shop has a lot of requests right now. Pick another shop, or email us and we'll help.");
   assert.equal(requestProblem("shop not taking requests"), "That shop isn't taking requests right now. Pick another shop.");
   assert.equal(requestProblem("a test shop takes no real requests"), "That shop isn't taking requests right now. Pick another shop.");

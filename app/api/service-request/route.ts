@@ -1,4 +1,6 @@
-// Public: a person asks for service on a machine.
+// Public: a person asks a shop for service through the site. SWITCHED OFF
+// unless SERVICE_REQUESTS=on is set (requestsOn()): until then both of these
+// answer that requests aren't taken here, and /service is a plain directory.
 //   GET  ?zip=62565&move=0   the shops they may pick from here, closest first
 //   POST (a form)            send the request to the shop they picked
 // On a dealer's own site only that dealer's shops are offered. On the Backroad
@@ -6,16 +8,18 @@
 // Rules are in lib/service-requests.ts and supabase/add-service-requests.sql.
 import { sameOrigin } from "@/lib/auth";
 import { channelFor } from "@/lib/equipment-public";
-import { MAX_REQUEST_PHOTOS, REQUESTS_NOT_SET_UP, requestRow, shopTitle, zipOf, type RequestInput } from "@/lib/service-requests";
-import { MAX_PHOTO_BYTES, sendRequest, shopsNear } from "@/lib/service-requests-server";
+import { MAX_REQUEST_PHOTOS, REQUESTS_NOT_SET_UP, REQUESTS_OFF, requestRow, shopTitle, zipOf, type RequestInput } from "@/lib/service-requests";
+import { MAX_PHOTO_BYTES, requestsOn, sendRequest, shopsNear } from "@/lib/service-requests-server";
 import { adminDb, env, getCatalog, json } from "@/lib/server";
 import { storeForRequest } from "@/lib/storefront-server";
 
 export const dynamic = "force-dynamic";
 
 const off = () => json({ ok: false, message: REQUESTS_NOT_SET_UP }, 503);
+const closed = () => json({ ok: false, message: REQUESTS_OFF }, 503);
 
 export async function GET(req: Request) {
+  if (!requestsOn()) return closed();
   if (!env.secret) return off();
   const q = new URL(req.url).searchParams;
   const zip = zipOf(q.get("zip"));
@@ -29,6 +33,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  if (!requestsOn()) return closed();
   if (!env.secret) return off();
   if (!sameOrigin(req)) return json({ ok: false, message: "The request could not be read. Reload the page and try again." }, 400);
   let form: FormData;

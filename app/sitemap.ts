@@ -4,7 +4,7 @@ import type { MetadataRoute } from "next";
 import { headers } from "next/headers";
 import { listable, originOf, partPath } from "@/lib/seo";
 import { channelFor, equipmentPath, listedUnits } from "@/lib/equipment-public";
-import { takesRequests } from "@/lib/service-requests-server";
+import { hasServiceShops } from "@/lib/service-requests-server";
 import { getShopCatalog } from "@/lib/server";
 import { storeForRequest } from "@/lib/storefront-server";
 
@@ -17,7 +17,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const { look, storefront } = await storeForRequest(null);
   const ownDealer = storefront && storefront.stock_scope === "own" ? storefront.dealer_id : null;
   const listing = channelFor(storefront);
-  const [catalog, units, service] = await Promise.all([getShopCatalog(ownDealer, storefront?.dealer_id ?? null), listedUnits(listing.channel, listing.dealerId), takesRequests(listing.channel, listing.dealerId)]);
+  const [catalog, units, service] = await Promise.all([getShopCatalog(ownDealer, storefront?.dealer_id ?? null), listedUnits(listing.channel, listing.dealerId), hasServiceShops(listing.channel, listing.dealerId)]);
   return [
     { url: `${origin}/`, changeFrequency: "daily", priority: 1 },
     ...(look ? [] : [{ url: `${origin}/hose`, changeFrequency: "monthly" as const, priority: 0.5 }]),

@@ -1,4 +1,4 @@
-// Browser test: service requests (supabase/add-service-requests.sql): a person asks a shop for service on the public page, the shop writes it up as an estimate or passes on it, and Backroad Iron sees what happened.
+// Browser test: the Service page. First with requests switched on (SERVICE_REQUESTS=on; supabase/add-service-requests.sql): a person asks a shop for service, the shop writes it up as an estimate or passes on it, and Backroad Iron sees what happened. Then the same site the way it runs today, with requests off (supabase/add-service-shops.sql): a directory of shops with their contact details, and every way of sending a request refused.
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import http from "node:http";
@@ -59,7 +59,12 @@ await new Promise((r) => supabase.listen(54321, "127.0.0.1", r));
 await new Promise((r) => claude.listen(54397, "127.0.0.1", r));
 const BASE = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/proxy/i.test(k)));
 const ENV = { ...BASE, NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SECRET_KEY: "sb_secret_test", ADMIN_PASSWORD: "test-pass", ANTHROPIC_API_KEY: "sk-ant-fake-for-e2e", ANTHROPIC_BASE_URL: "http://127.0.0.1:54397", NEXT_TELEMETRY_DISABLED: "1", NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" };
-const next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", "3100"], { cwd: ROOT, env: ENV, stdio: ["ignore", "pipe", "pipe"], detached: true });
+// Two copies of the site on the same stand-in database: one with requests taken through the site, one (the way it runs today) without.
+const APP2 = "http://localhost:3101";
+const next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", "3100"], { cwd: ROOT, env: { ...ENV, SERVICE_REQUESTS: "on" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+const next2 = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", "3101"], { cwd: ROOT, env: ENV, stdio: ["ignore", "pipe", "pipe"], detached: true });
+next2.stderr.on("data", (d) => { if (!/at |^\s*$|claude-code-hint/.test(String(d))) process.stdout.write(`[next2 err] ${d}`); });
+for (let i = 0; i < 60; i++) { try { const r = await fetch(APP2 + "/api/admin"); if (r.status) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
 next.stderr.on("data", (d) => { if (!/at |^\s*$|claude-code-hint/.test(String(d))) process.stdout.write(`[next err] ${d}`); });
 for (let i = 0; i < 60; i++) { try { const r = await fetch(APP + "/api/admin"); if (r.status) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
 
@@ -454,12 +459,12 @@ const requestsOn = () => {
   let rid = 0, aid = 100;
   PKS.fittings_alerts = ["id"];
   DEFAULTS.fittings_alerts = () => ({ id: ++aid, order_id: null, status: "queued", error: "", created_at: NOW(), sent_at: null });
-  DEFAULTS.fittings_service_shops = () => ({ on_dealer_site: false, on_backroad: false, works_on: "", truck: false, truck_miles: null, changed_by: "", updated_at: NOW() });
+  DEFAULTS.fittings_service_shops = () => ({ on_dealer_site: false, on_backroad: false, phone: "", email: "", works_on: "", truck: false, truck_miles: null, changed_by: "", updated_at: NOW() });
   DEFAULTS.fittings_service_requests = () => ({ id: ++rid, phone: "", email: "", machine_make: "", machine_model: "", machine_year: null, machine_hours: null, urgency: "soon", can_move: true, photos: [], miles: null, suggested: [], status: "new", order_id: null, customer_id: null, pass_why: "", handled_by: "", handled_at: null, created_at: NOW() });
   rpcs.fittings_service_shops_near = ({ p_zip, p_channel, p_dealer }) => db.fittings_service_shops
     .map((s) => ({ s, l: db.fittings_locations.find((l) => l.id === s.location_id) }))
     .filter(({ s, l }) => l && l.kind === "store" && l.active && !db.fittings_dealers.find((d) => d.id === l.dealer_id).is_test && (p_channel === "backroad" ? s.on_backroad : p_channel === "dealer" && !!p_dealer && l.dealer_id === p_dealer && s.on_dealer_site))
-    .map(({ s, l }) => ({ location_id: l.id, dealer_id: l.dealer_id, dealer_name: db.fittings_dealers.find((d) => d.id === l.dealer_id).name, shop_name: l.name, city: l.city, state: l.state, phone: l.phone, works_on: s.works_on, truck: s.truck, truck_miles: s.truck_miles, miles: MILES[p_zip]?.[l.id] ?? null }))
+    .map(({ s, l }) => ({ location_id: l.id, dealer_id: l.dealer_id, dealer_name: db.fittings_dealers.find((d) => d.id === l.dealer_id).name, shop_name: l.name, city: l.city, state: l.state, phone: s.phone || l.phone || "", email: s.email, works_on: s.works_on, truck: s.truck, truck_miles: s.truck_miles, miles: MILES[p_zip]?.[l.id] ?? null }))
     .sort((a, b) => (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.dealer_name.localeCompare(b.dealer_name));
 };
 
@@ -474,6 +479,7 @@ try {
   const shopCards = (P) => P.evaluate(() => [...document.querySelectorAll(".rq-shop")].map((li) => li.innerText.replace(/\s+/g, " ").trim()));
   const pickShop = async (P, name) => { await P.evaluate((n) => [...document.querySelectorAll(".rq-shop")].find((li) => li.innerText.includes(n)).querySelector("button").click(), name); await sleep(400); };
   const requests = () => db.fittings_service_requests;
+  const getCards = async () => { const r = await fetch("http://localhost:3101/service"); return ((await r.text()).match(/class="rq-shop"/g) ?? []).length; };
   // Sends the form the way the page does, straight to the server.
   const sendForm = (P, fields, photos = []) => P.evaluate(async (fields, photos) => {
     const f = new FormData();
@@ -553,7 +559,7 @@ try {
   r = await post(S, { action: "service.shops.save", location_id: SSHOP, on_backroad: true });
   check("a dealer can't switch on another dealer's shop", r.status === 400 && !db.fittings_service_shops.some((s) => s.location_id === SSHOP), JSON.stringify(r.body));
   // South Shop takes requests too, with no truck. The test shop has every switch on and is still never offered.
-  db.fittings_service_shops.push({ ...DEFAULTS.fittings_service_shops(), location_id: SSHOP, dealer_id: STH, on_backroad: true, on_dealer_site: true }, { ...DEFAULTS.fittings_service_shops(), location_id: TSHOP, dealer_id: TST, on_backroad: true, on_dealer_site: true, truck: true });
+  db.fittings_service_shops.push({ ...DEFAULTS.fittings_service_shops(), location_id: SSHOP, dealer_id: STH, on_backroad: true, on_dealer_site: true, email: "service@south.example" }, { ...DEFAULTS.fittings_service_shops(), location_id: TSHOP, dealer_id: TST, on_backroad: true, on_dealer_site: true, truck: true });
 
   // ---- The public page, on a phone: ZIP code, pick a shop, say what is wrong.
   await P.goto(APP + "/", { waitUntil: "networkidle0" });
@@ -740,6 +746,68 @@ try {
   const own = requests()[requests().length - 1];
   check("a request from the dealer's own site says so", own.name === "Eve Own" && own.via === "dealer" && own.dealer_id === MCD && own.suggested.length === 1, JSON.stringify(own));
 
+  // ---- The same site with requests switched off, the way it runs today: a directory, and nothing else.
+  const before2 = requests().length;
+  const D = await (await browser.createBrowserContext()).newPage(); pages.push(D);
+  await D.setViewport({ width: 390, height: 900 });
+  D.on("pageerror", (e) => console.log("[directory pageerror]", e.message));
+  await D.goto(APP2 + "/service", { waitUntil: "networkidle0" }); await sleep(400);
+  t = await rq(D);
+  check("with requests off, the page is a directory and says who does what", t.includes("FIND A REPAIR SHOP") && t.includes("You call or email the shop yourself. Backroad Iron lists these shops; it does not take or pass along repair requests.") && !t.includes("Pick this shop") && !t.includes("Get a machine fixed"), t.slice(0, 300));
+  cards = await shopCards(D);
+  check("before a ZIP code is typed the shops are listed by name, each with how to reach it", cards.length === 2 && cards[0] === "McCormick Diesel Sullivan, IL Works on: Tractors, combines, diesel engines Has a service truck that goes up to 40 miles Call 217-555-0142" && cards[1] === "South Shop Effingham, IL Email the shop", JSON.stringify(cards));
+  const links = await D.evaluate(() => [...document.querySelectorAll(".rq-reach a")].map((a) => a.getAttribute("href")));
+  check("the phone can be tapped to call and the email to write", JSON.stringify(links) === JSON.stringify(["tel:+12175550142", "mailto:service@south.example"]), JSON.stringify(links));
+  check("the directory asks for nothing about the person, and a test shop is not on it", (await D.evaluate(() => document.querySelectorAll("main textarea, main input[type=tel], main input[type=email], main input[type=file]").length)) === 0 && !t.includes("Test Shop") && (await D.evaluate(() => document.querySelector("main form").getAttribute("method"))) === "get");
+  check("the directory can be found by search", !(await D.evaluate(() => document.querySelector('meta[name="robots"]')?.content.includes("noindex") ?? false)) && (await D.title()).startsWith("Find a repair shop"));
+  await D.type("input[name=zip]", "62401");
+  await D.evaluate(() => document.querySelector('input[name=move][value="0"]').click());
+  await Promise.all([D.waitForNavigation({ waitUntil: "networkidle0" }), clickText("Show the closest shops first", D)]); await sleep(300);
+  cards = await shopCards(D);
+  t = await rq(D);
+  check("with a ZIP code the shops are sorted by distance, trucks first for a machine that can't be moved", D.url().includes("zip=62401") && D.url().includes("move=0") && t.includes("Shops, closest to 62401 first") && t.includes("Shops whose service truck comes out to you are listed first.") && cards[0] === "McCormick Diesel Sullivan, IL · About 33 miles away Works on: Tractors, combines, diesel engines Their service truck comes out this far Call 217-555-0142" && cards[1] === "South Shop Closest Effingham, IL · About 2 miles away No service truck Email the shop", JSON.stringify(cards));
+  check("what was typed stays in the box", (await D.evaluate(() => [document.querySelector("input[name=zip]").value, document.querySelector('input[name=move][value="0"]').checked])).join() === "62401,true");
+  const fit2 = await D.evaluate(() => ({ wide: document.documentElement.scrollWidth <= document.documentElement.clientWidth, small: [...document.querySelectorAll("main .btn, main .field, main .rq-pick")].filter((el) => el.getBoundingClientRect().height < 48).map((el) => el.innerText || el.getAttribute("class")), font: parseFloat(getComputedStyle(document.querySelector("main")).fontSize) }));
+  check("the directory fits a phone: nothing runs off the side, everything to tap is 48 pixels tall, and the words are 18 pixels", fit2.wide && fit2.small.length === 0 && fit2.font >= 18, JSON.stringify(fit2));
+  await D.screenshot({ path: shotPath("service-directory"), fullPage: true });
+  await D.goto(APP2 + "/service?zip=farm", { waitUntil: "networkidle0" });
+  check("a ZIP code that isn't one is said plainly, and the shops still show", (await rq(D)).includes("Type your 5-digit ZIP code.") && (await shopCards(D)).length === 2);
+  r = await sendForm(D, ok); const r3 = await getShops(D, "zip=62565");
+  check("with requests off the site takes no request, whatever is sent to it", r.status === 503 && r.body.message === "Requests aren't taken through this site. Call or email the shop yourself." && r3.status === 503 && requests().length === before2, JSON.stringify([r, r3]));
+  await D.goto(APP2 + "/", { waitUntil: "networkidle0" });
+  check("the store links to the directory", await D.evaluate(() => [...document.querySelectorAll("header nav a")].find((a) => a.innerText.trim() === "Service")?.getAttribute("href") === "/service"));
+
+  // The dealer's side with requests off: no inbox, and the switches only list the shop.
+  await S.goto("about:blank"); await S.goto(APP2 + "/dealer#home", { waitUntil: "networkidle0" }); await sleep(700);
+  check("requests that were waiting aren't counted or shown while requests are off", requests().some((x) => x.dealer_id === MCD && x.status === "new") && (await S.evaluate(() => [...document.querySelectorAll(".po-tabs .tab")].map((b) => b.innerText.trim()).find((x) => x.startsWith("Service")))) === "Service" && (await dtile(S, "Service requests to answer")) === "");
+  await S.goto("about:blank"); await S.goto(APP2 + "/dealer#service", { waitUntil: "networkidle0" }); await sleep(900);
+  t = await sv(S);
+  check("the Service tab has no Requests list", t.includes("In the shop (") && !t.includes("Requests ("), t.slice(0, 200));
+  await clickText("Service settings", S); await sleep(400);
+  t = await sv(S);
+  check("the settings are about being listed, not about taking requests", t.includes("Service page listing") && t.includes("List this shop on Backroad Iron") && t.includes("List this shop on your own website") && t.includes("They call or email you themselves.") && t.includes("Backroad Iron does not charge your shop to be listed.") && !t.includes("Take requests"), t.slice(-700));
+  await byLabel(S, "Phone for service", "217-555-0199"); await byLabel(S, "Email for service", "service@mccormick");
+  await clickText("Save the listing", S); await sleep(700);
+  check("an email that isn't one is refused", (await sv(S)).includes("That email doesn't look right. Check it.") && mine.phone === "");
+  await byLabel(S, "Email for service", "shop@mccormick.example");
+  await clickText("Save the listing", S); await sleep(900);
+  check("the shop's own phone and email for service are saved", mine.phone === "217-555-0199" && mine.email === "shop@mccormick.example" && mine.on_backroad === true && (await sv(S)).includes("McCormick shop is listed on the Service page."), JSON.stringify(mine));
+  check("and the record says the shop was listed", events("service_listing").at(-1).detail.requests === false);
+  await D.goto(APP2 + "/service", { waitUntil: "networkidle0" });
+  cards = await shopCards(D);
+  check("the directory shows the new phone and email at once", cards[0].endsWith("Call 217-555-0199 Email the shop") && (await D.evaluate(() => [...document.querySelectorAll(".rq-reach a")].map((a) => a.getAttribute("href")).slice(0, 2).join())) === "tel:+12175550199,mailto:shop@mccormick.example", JSON.stringify(cards));
+  db.fittings_locations.find((l) => l.id === MSHOP).phone = "";
+  r = await post(S, { action: "service.shops.save", location_id: MSHOP, on_backroad: true, on_dealer_site: true, phone: "", email: "", works_on: mine.works_on, truck: true, truck_miles: "40" });
+  check("a shop can't be listed with no way to reach it", r.status === 409 && r.body.message === "Add a phone number or an email for the shop, so people can reach it." && mine.phone === "217-555-0199", JSON.stringify(r.body));
+  r = await post(S, { action: "service.shops.save", location_id: MSHOP, on_backroad: false, on_dealer_site: false, phone: "", email: "", works_on: "", truck: false });
+  check("switched off, it comes off the directory", r.status === 200 && mine.on_backroad === false && (await getCards()) === 1);
+  db.fittings_locations.find((l) => l.id === MSHOP).phone = "217-555-0142";
+  const waitingOne = requests().find((x) => x.dealer_id === MCD && x.status === "new");
+  r = await post(S, { action: "service.request.practice" }); const r4 = await post(S, { action: "service.request.start", id: waitingOne.id }); const r5 = await post(S, { action: "service.request.pass", id: waitingOne.id, why: "Requests are off" });
+  check("no request can be made or answered from the dealer's side either", [r, r4, r5].every((x) => x.status === 503 && x.body.message === "Requests aren't taken through this site. Call or email the shop yourself.") && waitingOne.status === "new" && requests().length === before2, JSON.stringify([r.status, r4.status, r5.status]));
+  await S.goto(APP2 + "/admin#dealers", { waitUntil: "networkidle0" }); await sleep(700);
+  check("the back office has no Service requests page while requests are off", (await S.evaluate(() => [...document.querySelectorAll(".nav-sub button")].map((b) => b.innerText.trim()).join("|"))) === "Dealers and locations|Dealer pay");
+
   // ---- The address service.<something> opens straight on this page.
   const hop = (host) => new Promise((resolve) => { const req = http.request({ host: "127.0.0.1", port: 3100, path: "/", method: "GET", headers: { Host: host } }, (res) => { res.resume(); resolve({ status: res.statusCode, to: res.headers.location ?? "" }); }); req.end(); });
   r = await hop("service.backroadiron.example"); const plain = await hop("shop.backroadiron.example");
@@ -747,6 +815,6 @@ try {
 } catch (e) { console.log("ERROR", e); failed++; }
 finally {
   await browser.close();
-  process.kill(-next.pid); supabase.close(); claude.close();
+  process.kill(-next.pid); process.kill(-next2.pid); supabase.close(); claude.close();
   console.log(failed ? `${failed} FAILED` : "ALL PASSED"); process.exit(failed ? 1 : 0);
 }

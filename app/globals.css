@@ -635,6 +635,11 @@ dialog.sheet { margin: 0 0 0 auto; width: min(440px, 100%); max-width: 100%; hei
 .rq-shop { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--rule); background: var(--surface); }
 .rq-shop > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .rq-shop strong { font-size: 1.25rem; }
+.rq-reach { display: flex; flex-wrap: wrap; gap: 8px; }
+.rq-reach .btn { text-decoration: none; }
+.rq-plain { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.rq-plain legend { padding: 0; font-weight: 600; }
+.rq-step > h2 + .hint { margin-top: -8px; }
 .rq-tag { justify-self: start; padding: 1px 8px; border: 1px solid var(--ok); background: var(--ok-bg); color: var(--ok); font-size: 1rem; font-weight: 700; }
 .rq-no { color: var(--hold); font-weight: 600; }
 .rq-photos { display: flex; flex-wrap: wrap; gap: 10px; padding: 0; margin: 0; list-style: none; }

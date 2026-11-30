@@ -1,4 +1,4 @@
--- Checks for add-service-requests.sql. Run on a scratch database after every add-*.sql.
+-- Checks for add-service-requests.sql (requests through the site; not switched on) with add-service-shops.sql under it. Run on a scratch database after every add-*.sql.
 do $$
 declare
   d1 uuid; d2 uuid; dt uuid; l1 uuid; l1b uuid; l2 uuid; lt uuid; lclosed uuid; c1 uuid; c2 uuid;
@@ -31,10 +31,10 @@ begin
   exception when others then if sqlerrm not like '%shop not taking requests%' then raise; end if; end;
 
   insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad, on_dealer_site, works_on, truck, truck_miles, changed_by) values (l1, d1, true, true, 'Tractors and combines', true, 40, 'Doc');
-  insert into shop.fittings_service_shops (location_id, dealer_id, on_dealer_site) values (l1b, d1, true);
-  insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad) values (l2, d2, true);
-  insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad, on_dealer_site) values (lt, dt, true, true);
-  insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad, on_dealer_site) values (lclosed, d2, true, true);
+  insert into shop.fittings_service_shops (location_id, dealer_id, on_dealer_site, email) values (l1b, d1, true, 'east@north.example');
+  insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad, phone) values (l2, d2, true, '217-555-0202');
+  insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad, on_dealer_site, email) values (lt, dt, true, true, 'practice@example.com');
+  insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad, on_dealer_site, email) values (lclosed, d2, true, true, 'closed@south.example');
 
   -- On Backroad Iron: every dealer's shops that said yes, closest first, with miles. Never a test shop or a closed one.
   select string_agg(shop_name, ',' order by ord), count(*) into names, n from (select shop_name, row_number() over () as ord from shop.fittings_service_shops_near('62565', 'backroad')) x;
@@ -164,7 +164,7 @@ declare d uuid; l uuid; q bigint; r record;
 begin
   select dealer_id, id into d, l from shop.fittings_locations where code = 'NE';
   update shop.fittings_service_shops set on_backroad = true, changed_by = 'App' where location_id = l;
-  insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad, changed_by) values (l, d, true, 'App')
+  insert into shop.fittings_service_shops (location_id, dealer_id, on_backroad, email, changed_by) values (l, d, true, 'east@north.example', 'App')
     on conflict (location_id) do update set on_backroad = true, works_on = 'Hydraulics';
   insert into shop.fittings_service_requests (dealer_id, location_id, via, name, phone, zip, problem, photos, miles, suggested, consent)
   values (d, l, 'backroad', 'App Person', '217-555-0188', '61910', 'Sent as the app', array['service-requests/x/1.jpg'], 3.2, '[]', 'shown') returning id into q;

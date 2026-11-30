@@ -1,55 +1,24 @@
 -- ---------------------------------------------------------------------------
--- Service requests: a person with a machine that needs work asks a shop for
--- help, on Backroad Iron or on a dealer's own site.
+-- Service requests: a person asks a listed shop for service through the site.
 --
---   fittings_service_shops           each shop's own switches: take requests on its
---                                    own site, take them on Backroad Iron, what it
---                                    works on, and whether it has a service truck
+-- NOT SWITCHED ON. The site only lists shops with their contact details
+-- (add-service-shops.sql) until Backroad Iron decides to pass requests along.
+-- The server refuses to take a request unless SERVICE_REQUESTS=on is set, and
+-- this file has not been run on the live database. It is kept, with its
+-- tests, so the work is ready when that day comes.
+--
 --   fittings_service_requests        one request, kept as it was sent
 --   fittings_service_request_events  what happened to it, written by the database
---   fittings_service_shops_near()    the shops a person may pick from, closest first
 --
--- Backroad Iron suggests shops by distance; the person picks one. Their
--- details go to that shop and to nobody else. The shop writes the request up
--- as an estimate (which makes the customer in its own records) or passes on
--- it with a reason. A test shop is never offered to the public; it can only
--- send itself practice requests.
+-- The person picks one shop; their details go to that shop and to nobody
+-- else. The shop writes the request up as an estimate (which makes the
+-- customer in its own records) or passes on it with a reason. A test shop
+-- takes no real requests; it can only send itself practice ones.
 --
 -- Photos are kept in the private file store, never the public one.
 --
--- Needs add-service.sql, add-test-shops.sql and add-zip-miles.sql. Safe to run
--- more than once.
+-- Needs add-service.sql and add-service-shops.sql. Safe to run more than once.
 -- ---------------------------------------------------------------------------
-
-create table if not exists shop.fittings_service_shops (
-  location_id uuid primary key references shop.fittings_locations(id) on delete cascade,
-  dealer_id uuid not null references shop.fittings_dealers(id) on delete restrict,
-  -- Offered to people asking for service on the dealer's own site.
-  on_dealer_site boolean not null default false,
-  -- Offered to people asking for service on Backroad Iron.
-  on_backroad boolean not null default false,
-  -- In the shop's own words: "Tractors, combines, diesel engines, hydraulics".
-  works_on text not null default '' check (length(works_on) <= 300),
-  -- Has a service truck that goes out to a machine.
-  truck boolean not null default false,
-  -- How far the truck goes. Null with a truck: no limit written down.
-  truck_miles integer check (truck_miles between 1 and 500),
-  changed_by text not null default '',
-  updated_at timestamptz not null default now(),
-  check (truck or truck_miles is null)
-);
-
-create or replace function shop.fittings_service_shop_guard()
-returns trigger language plpgsql set search_path = shop, public as $$
-begin
-  if not exists (select 1 from fittings_locations l where l.id = new.location_id and l.dealer_id = new.dealer_id and l.kind = 'store') then raise exception 'not your shop'; end if;
-  if tg_op = 'UPDATE' and new.dealer_id <> old.dealer_id then raise exception 'not your shop'; end if;
-  new.updated_at := now();
-  return new;
-end; $$;
-drop trigger if exists fittings_service_shop_guard on shop.fittings_service_shops;
-create trigger fittings_service_shop_guard before insert or update on shop.fittings_service_shops
-  for each row execute function shop.fittings_service_shop_guard();
 
 create table if not exists shop.fittings_service_requests (
   id bigint generated always as identity primary key,
@@ -187,38 +156,12 @@ drop trigger if exists fittings_service_request_record on shop.fittings_service_
 create trigger fittings_service_request_record after insert or update on shop.fittings_service_requests
   for each row execute function shop.fittings_service_request_record();
 
--- The shops a person may pick from, closest first. 'backroad': every dealer's
--- shops that take Backroad Iron requests. 'dealer': that dealer's own shops
--- that take requests on its own site. Never a test shop, never a closed one.
--- miles is null when a ZIP code isn't in the table of ZIP centers; the order
--- then falls back to the same mail region.
-create or replace function shop.fittings_service_shops_near(p_zip text, p_channel text, p_dealer uuid default null)
-returns table (
-  location_id uuid, dealer_id uuid, dealer_name text, shop_name text, city text, state text, phone text,
-  works_on text, truck boolean, truck_miles integer, miles numeric
-) language sql stable set search_path = shop, public, extensions as $$
-  select l.id, d.id, d.name, l.name, l.city, l.state, l.phone, s.works_on, s.truck, s.truck_miles, fittings_miles(l.zip, p_zip)
-    from fittings_service_shops s
-    join fittings_locations l on l.id = s.location_id and l.kind = 'store' and l.active
-    join fittings_dealers d on d.id = l.dealer_id
-   where not d.is_test
-     and ((p_channel = 'backroad' and s.on_backroad)
-       or (p_channel = 'dealer' and p_dealer is not null and l.dealer_id = p_dealer and s.on_dealer_site))
-   order by fittings_nearness(l.id, p_zip, null) desc, d.name, l.name
-   limit 25;
-$$;
-
-alter table shop.fittings_service_shops enable row level security;
 alter table shop.fittings_service_requests enable row level security;
 alter table shop.fittings_service_request_events enable row level security;
-revoke all on shop.fittings_service_shops, shop.fittings_service_requests, shop.fittings_service_request_events from anon, authenticated;
-grant select, insert, update on shop.fittings_service_shops to service_role;
+revoke all on shop.fittings_service_requests, shop.fittings_service_request_events from anon, authenticated;
 grant select, insert, update on shop.fittings_service_requests to service_role;
 grant select on shop.fittings_service_request_events to service_role;
-revoke all on function shop.fittings_service_shop_guard() from public, anon, authenticated;
 revoke all on function shop.fittings_service_request_guard() from public, anon, authenticated;
 revoke all on function shop.fittings_service_request_record() from public, anon, authenticated;
-revoke all on function shop.fittings_service_shops_near(text, text, uuid) from public, anon, authenticated;
-grant execute on function shop.fittings_service_shops_near(text, text, uuid) to service_role;
 
 notify pgrst, 'reload schema';

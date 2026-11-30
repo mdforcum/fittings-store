@@ -1,10 +1,16 @@
-// Service requests: a person with a machine that needs work asks a shop for
-// help (supabase/add-service-requests.sql). The rules the public page, the
-// dealer's Service tab and the server share.
+// The Service page: repair shops near a person, and (switched off for now)
+// asking one of them for service through the site. The rules the public page,
+// the dealer's Service tab and the server share.
 //
-// Backroad Iron suggests shops by distance and the person picks one. Their
-// details go to that shop and to no other. The shop writes the request up as
-// an estimate, or passes on it with a reason.
+// Today the page is a directory (supabase/add-service-shops.sql): shops that
+// chose to be listed, closest first, with a phone and an email. The person
+// contacts the shop themselves; nothing about them is collected.
+//
+// Sending a request through the site (supabase/add-service-requests.sql) is
+// built and tested but not switched on: see requestsOn() in
+// lib/service-requests-server.ts. With it on, the person picks one shop, their
+// details go to that shop and no other, and the shop writes the request up as
+// an estimate or passes on it with a reason.
 
 export type Urgency = "down" | "soon" | "routine";
 export const URGENCIES: Urgency[] = ["down", "soon", "routine"];
@@ -21,6 +27,10 @@ export const MAX_REQUEST_PHOTOS = 4;
 /** How many shops a person is shown to pick from. */
 export const MAX_SHOPS_SHOWN = 5;
 export const REQUESTS_NOT_SET_UP = "Service requests aren't switched on yet.";
+/** What anything that tries to send or answer a request is told while requests through the site are off. */
+export const REQUESTS_OFF = "Requests aren't taken through this site. Call or email the shop yourself.";
+/** What the directory says about who does what. */
+export const DIRECTORY_NOTE = "You call or email the shop yourself. Backroad Iron lists these shops; it does not take or pass along repair requests.";
 export const SHOP_GONE = "That shop isn't taking requests right now. Pick another shop.";
 
 /** What the person is told about who gets their details. Kept with the request, word for word. */
@@ -46,6 +56,7 @@ export type ShopOffer = {
   city: string;
   state: string;
   phone: string;
+  email: string;
   works_on: string;
   truck: boolean;
   truck_miles: number | null;
@@ -64,7 +75,7 @@ export function truckReach(s: Pick<ShopOffer, "truck" | "truck_miles" | "miles">
 
 export function readShop(r: Row): ShopOffer {
   const base = { truck: r.truck === true, truck_miles: numOrNull(r.truck_miles), miles: numOrNull(r.miles) };
-  return { location_id: txt(r.location_id), dealer_name: txt(r.dealer_name), shop_name: txt(r.shop_name), city: txt(r.city), state: txt(r.state), phone: txt(r.phone), works_on: txt(r.works_on), ...base, reach: truckReach(base), closest: false };
+  return { location_id: txt(r.location_id), dealer_name: txt(r.dealer_name), shop_name: txt(r.shop_name), city: txt(r.city), state: txt(r.state), phone: txt(r.phone), email: txt(r.email), works_on: txt(r.works_on), ...base, reach: truckReach(base), closest: false };
 }
 
 /**
@@ -101,6 +112,25 @@ export function truckText(s: Pick<ShopOffer, "reach" | "truck_miles">): string {
   if (s.reach === "yes") return "Their service truck comes out this far";
   if (s.reach === "far") return `Their service truck goes up to ${s.truck_miles} miles`;
   return "Has a service truck. Ask if it comes out to you";
+}
+
+/**
+ * The same for the directory, where a person may not have typed a ZIP code
+ * yet. A shop with no truck says so only to someone whose machine can't be
+ * moved; otherwise the line is left off.
+ */
+export function truckLine(s: Pick<ShopOffer, "truck" | "reach" | "truck_miles" | "miles">, canMove: boolean): string {
+  if (!s.truck) return canMove ? "" : "No service truck";
+  if (s.miles === null) return s.truck_miles !== null ? `Has a service truck that goes up to ${s.truck_miles} miles` : "Has a service truck";
+  return truckText(s);
+}
+
+/** A phone number as a link a phone can dial: ten digits get the country code; anything too short is no link. */
+export function telHref(phone: string): string {
+  const d = digits(phone);
+  if (d.length === 10) return `tel:+1${d}`;
+  if (d.length === 11 && d.startsWith("1")) return `tel:+${d}`;
+  return d.length >= 7 ? `tel:${d}` : "";
 }
 
 export const shopTown = (s: Pick<ShopOffer, "city" | "state">) => [s.city, s.state].filter(Boolean).join(", ");
@@ -240,23 +270,39 @@ export function requestAlert(r: Pick<ServiceRequest, "id" | "name" | "urgency" |
 
 // ---- A shop's own switches.
 
-export type ShopListing = { location_id: string; on_dealer_site: boolean; on_backroad: boolean; works_on: string; truck: boolean; truck_miles: number | null };
-export const LISTING_OFF = (location_id: string): ShopListing => ({ location_id, on_dealer_site: false, on_backroad: false, works_on: "", truck: false, truck_miles: null });
+export type ShopListing = {
+  location_id: string;
+  on_dealer_site: boolean;
+  on_backroad: boolean;
+  /** How people reach the shop about service. A blank phone uses the shop's own number. */
+  phone: string;
+  email: string;
+  works_on: string;
+  truck: boolean;
+  truck_miles: number | null;
+};
+export const LISTING_OFF = (location_id: string): ShopListing => ({ location_id, on_dealer_site: false, on_backroad: false, phone: "", email: "", works_on: "", truck: false, truck_miles: null });
+export const NO_CONTACT = "Add a phone number or an email for the shop, so people can reach it.";
 
 export function readListing(r: Row): ShopListing {
-  return { location_id: txt(r.location_id), on_dealer_site: r.on_dealer_site === true, on_backroad: r.on_backroad === true, works_on: txt(r.works_on), truck: r.truck === true, truck_miles: r.truck === true ? numOrNull(r.truck_miles) : null };
+  return { location_id: txt(r.location_id), on_dealer_site: r.on_dealer_site === true, on_backroad: r.on_backroad === true, phone: txt(r.phone), email: txt(r.email), works_on: txt(r.works_on), truck: r.truck === true, truck_miles: r.truck === true ? numOrNull(r.truck_miles) : null };
 }
 
-export type ListingInput = { on_dealer_site?: unknown; on_backroad?: unknown; works_on?: unknown; truck?: unknown; truck_miles?: unknown };
+export type ListingInput = { on_dealer_site?: unknown; on_backroad?: unknown; phone?: unknown; email?: unknown; works_on?: unknown; truck?: unknown; truck_miles?: unknown };
 export function listingRow(input: ListingInput): { row: Omit<ShopListing, "location_id"> } | { problem: string } {
   const truck = input.truck === true;
   const miles = String(input.truck_miles ?? "").trim();
   if (truck && miles && (!/^\d{1,3}$/.test(miles) || Number(miles) < 1 || Number(miles) > 500)) return { problem: "Type how many miles the truck will go, like 40, or leave it blank." };
-  return { row: { on_dealer_site: input.on_dealer_site === true, on_backroad: input.on_backroad === true, works_on: clip(input.works_on, 300), truck, truck_miles: truck && miles ? Number(miles) : null } };
+  const phone = clip(input.phone, 30);
+  const email = clip(input.email, 120);
+  if (phone && digits(phone).length < 7) return { problem: "That phone number looks too short. Check it." };
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { problem: "That email doesn't look right. Check it." };
+  return { row: { on_dealer_site: input.on_dealer_site === true, on_backroad: input.on_backroad === true, phone, email, works_on: clip(input.works_on, 300), truck, truck_miles: truck && miles ? Number(miles) : null } };
 }
 
 /** Plain words for the database's refusals. */
 export function requestProblem(message: string): string {
+  if (/no way to reach the shop/.test(message)) return NO_CONTACT;
   if (/shop has too many requests/.test(message)) return "That shop has a lot of requests right now. Pick another shop, or email us and we'll help.";
   if (/too many requests/.test(message)) return "You've sent several requests today. Email us and we'll help you from there.";
   if (/shop not taking requests|test shop takes no real requests|not your shop/.test(message)) return SHOP_GONE;

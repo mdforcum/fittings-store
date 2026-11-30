@@ -185,38 +185,59 @@ export function Requests({ svc, manager, test, call, onData, say, onOpenJob }: {
 
 /** A manager's switches: whether each shop takes requests, and what people are told about it. */
 export function ListingSettings({ svc, call, onData, say }: { svc: ServiceData; call: Call; onData: Take; say: Say }) {
-  if (!svc.requests.ready) return null;
+  if (!svc.requests.listing_ready) return null;
   return (
     <>
       {svc.requests.shops.map((s) => (
-        <ShopSwitches key={s.location_id} listing={s} name={svc.locations.find((l) => l.id === s.location_id)?.name ?? "This shop"} many={svc.requests.shops.length > 1} call={call} onData={onData} say={say} />
+        <ShopSwitches key={s.location_id} listing={s} name={svc.locations.find((l) => l.id === s.location_id)?.name ?? "This shop"} many={svc.requests.shops.length > 1} asking={svc.requests.ready} call={call} onData={onData} say={say} />
       ))}
     </>
   );
 }
 
-function ShopSwitches({ listing, name, many, call, onData, say }: { listing: ShopListing; name: string; many: boolean; call: Call; onData: Take; say: Say }) {
+/**
+ * One shop's switches. asking: requests are taken through the site, so the
+ * switches mean "take requests". Otherwise they only list the shop on the
+ * Service page, where people call or email it themselves.
+ */
+function ShopSwitches({ listing, name, many, asking, call, onData, say }: { listing: ShopListing; name: string; many: boolean; asking: boolean; call: Call; onData: Take; say: Say }) {
   const [l, setL] = useState({ ...listing, truck_miles: listing.truck_miles !== null ? String(listing.truck_miles) : "" });
   const [busy, setBusy] = useState(false);
   async function save() {
     setBusy(true);
-    const r = await call({ action: "service.shops.save", location_id: listing.location_id, on_backroad: l.on_backroad, on_dealer_site: l.on_dealer_site, works_on: l.works_on, truck: l.truck, truck_miles: l.truck_miles });
+    const r = await call({ action: "service.shops.save", location_id: listing.location_id, on_backroad: l.on_backroad, on_dealer_site: l.on_dealer_site, phone: l.phone, email: l.email, works_on: l.works_on, truck: l.truck, truck_miles: l.truck_miles });
     setBusy(false);
     if (!r.ok) return say(r.message ?? "That didn't save. Try again.", true);
     onData(r.result);
-    say(l.on_backroad || l.on_dealer_site ? `${name} is taking service requests. They show up under Requests.` : `${name} is not taking service requests.`);
+    const on = l.on_backroad || l.on_dealer_site;
+    say(asking ? (on ? `${name} is taking service requests. They show up under Requests.` : `${name} is not taking service requests.`) : on ? `${name} is listed on the Service page.` : `${name} is not listed on the Service page.`);
   }
   return (
     <fieldset className="pos-pay svr-shop" disabled={busy}>
-      <legend>Service requests{many ? `: ${name}` : ""}</legend>
-      <p className="hint">People with a machine that needs work can ask this shop for service. They see the closest shops first and pick the one they want. Backroad Iron does not charge your shop for these requests.</p>
+      <legend>
+        {asking ? "Service requests" : "Service page listing"}
+        {many ? `: ${name}` : ""}
+      </legend>
+      <p className="hint">
+        {asking
+          ? "People with a machine that needs work can ask this shop for service. They see the closest shops first and pick the one they want. Backroad Iron does not charge your shop for these requests."
+          : "People looking for a repair shop see listed shops on the Service page, closest first: the shop's name, town, phone, email, what it works on and whether it has a service truck. They call or email you themselves. Backroad Iron does not charge your shop to be listed."}
+      </p>
       <label className="pos-check">
         <input type="checkbox" checked={l.on_backroad} onChange={(e) => setL({ ...l, on_backroad: e.target.checked })} />
-        Take requests from people on Backroad Iron
+        {asking ? "Take requests from people on Backroad Iron" : "List this shop on Backroad Iron"}
       </label>
       <label className="pos-check">
         <input type="checkbox" checked={l.on_dealer_site} onChange={(e) => setL({ ...l, on_dealer_site: e.target.checked })} />
-        Take requests from people on your own website
+        {asking ? "Take requests from people on your own website" : "List this shop on your own website"}
+      </label>
+      <label>
+        Phone for service (leave blank to use the shop&apos;s own number)
+        <input className="field" type="tel" inputMode="tel" value={l.phone} maxLength={30} onChange={(e) => setL({ ...l, phone: e.target.value })} />
+      </label>
+      <label>
+        Email for service
+        <input className="field" type="email" inputMode="email" value={l.email} maxLength={120} onChange={(e) => setL({ ...l, email: e.target.value })} />
       </label>
       <label>
         What this shop works on, in a few words
@@ -233,7 +254,7 @@ function ShopSwitches({ listing, name, many, call, onData, say }: { listing: Sho
         </label>
       )}
       <button type="button" className="btn pos-main" onClick={() => void save()}>
-        {busy ? "Saving…" : many ? `Save for ${name}` : "Save service requests"}
+        {busy ? "Saving…" : asking ? (many ? `Save for ${name}` : "Save service requests") : many ? `Save the listing for ${name}` : "Save the listing"}
       </button>
     </fieldset>
   );

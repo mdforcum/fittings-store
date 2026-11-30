@@ -182,6 +182,8 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
       return `${who} set the shop's labor rate to $${(Number(d.labor_rate_cents ?? 0) / 100).toFixed(2)} an hour${d.tax_labor ? ", with sales tax on labor" : ""}`;
     case "service_listing": {
       const where = d.on_backroad && d.on_dealer_site ? "on Backroad Iron and on your own website" : d.on_backroad ? "on Backroad Iron" : d.on_dealer_site ? "on your own website" : "";
+      // While requests through the site are off, the switches only list the shop on the Service page.
+      if (!d.requests) return where ? `${who} listed ${String(d.shop ?? "the shop")} on the Service page ${where}` : `${who} took ${String(d.shop ?? "the shop")} off the Service page`;
       return where ? `${who} set ${String(d.shop ?? "the shop")} to take service requests ${where}` : `${who} switched off service requests for ${String(d.shop ?? "the shop")}`;
     }
     case "service_request_started":

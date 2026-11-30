@@ -120,7 +120,8 @@ export default function Admin() {
   const toShip = data ? data.orders.filter((o) => o.status === "paid").length : 0;
   // Staff don't see the pages they can't use; the server refuses those actions either way.
   const role = data?.me?.role ?? "owner";
-  const groups = NAV_GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => canSee(role, t)) })).filter((g) => g.tabs.length > 0);
+  // The Service requests page is only there while requests are taken through the site.
+  const groups = NAV_GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => canSee(role, t) && (t !== "service" || data?.service_requests_on === true)) })).filter((g) => g.tabs.length > 0);
   const shown: Tab = canSee(role, tab) ? tab : HOME_TAB;
   const group = groups.find((g) => g.tabs.includes(shown)) ?? groups[0] ?? groupOf(shown);
 
@@ -209,7 +210,8 @@ export default function Admin() {
         {data && shown === "orders" && <Orders data={data} act={act} say={say} />}
         {data && shown === "statements" && <Statements data={data} act={act} say={say} />}
         {data && shown === "quotes" && <Quotes data={data} act={act} say={say} />}
-        {data && shown === "service" && <ServiceRequests data={data} />}
+        {data && shown === "service" && data.service_requests_on && <ServiceRequests data={data} />}
+        {data && shown === "service" && !data.service_requests_on && <p className="empty">Requests aren&apos;t taken through the site. The Service page lists shops with their contact details, and people reach the shop themselves.</p>}
         {data && shown === "dealers" && (
           <>
             <div className="inv-head">

@@ -1,12 +1,15 @@
-// The server side of service requests (supabase/add-service-requests.sql).
+// The server side of the Service page.
 //
-// Public: which shops a person may pick from, and sending a request to the
-// one they picked. Signed in: a dealer's own switches, its inbox, writing a
-// request up as an estimate, and passing on one. Nothing here reads or writes
+// Always: which shops are listed near a ZIP code (supabase/add-service-shops.sql),
+// and a dealer's own switches for being listed.
+//
+// Only with requestsOn(): sending a request to a shop through the site, the
+// shop's inbox, writing a request up as an estimate and passing on one
+// (supabase/add-service-requests.sql). Off, every one of those is refused
+// here, whatever a page or a program sends. Nothing here reads or writes
 // another dealer's requests.
 //
-// Works before the SQL has run: the public page then says requests aren't
-// switched on, and the Service tab shows no inbox.
+// Works before the SQL has run: the public page then says no shop is listed.
 import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { DealerSession } from "./dealer-session";
@@ -15,7 +18,7 @@ import { queueDealerNote, siteUrl } from "./notify";
 import { stripJpegMeta } from "./photo-clean";
 import { MANAGERS_ONLY } from "./service";
 import {
-  LISTING_OFF, MAX_REQUEST_PHOTOS, REQUESTS_NOT_SET_UP, SHOP_GONE, consentWords, listingRow, matchCustomer, rankShops, readListing, readRequest, readShop, requestAlert, requestMachine, requestNote, requestNumber, requestProblem, shopTitle,
+  LISTING_OFF, MAX_REQUEST_PHOTOS, NO_CONTACT, REQUESTS_NOT_SET_UP, REQUESTS_OFF, SHOP_GONE, consentWords, listingRow, matchCustomer, rankShops, readListing, readRequest, readShop, requestAlert, requestMachine, requestNote, requestNumber, requestProblem, shopTitle,
   type ListingInput, type ServiceRequest, type ShopListing, type ShopOffer,
 } from "./service-requests";
 import { T, adminDb, env, json } from "./server";
@@ -34,6 +37,13 @@ const PHOTO_LINK_SECONDS = 60 * 60 * 6;
 /** One photo, after the browser has shrunk it. */
 export const MAX_PHOTO_BYTES = 1_500_000;
 
+/**
+ * Whether requests are taken through the site. Off unless SERVICE_REQUESTS=on
+ * is set where the site runs: until Backroad Iron decides to pass requests
+ * along, the Service page only lists shops with their contact details.
+ */
+export const requestsOn = () => (process.env.SERVICE_REQUESTS ?? "").trim().replace(/^["']+|["']+$/g, "") === "on";
+
 // ---- Public.
 
 /** The shops a person at this ZIP code may pick from here, in the order to show them. ready is false before the SQL has run. */
@@ -45,8 +55,8 @@ export async function shopsNear(zip: string, channel: Channel, dealerId: string 
   return { ready: true, shops: rankShops(((r.data ?? []) as Payload[]).map(readShop).filter((s) => s.location_id), canMove) };
 }
 
-/** Whether any shop takes service requests here, for the store's "Service" link. */
-export async function takesRequests(channel: Channel, dealerId: string | null): Promise<boolean> {
+/** Whether any shop is listed here, for the store's "Service" link. */
+export async function hasServiceShops(channel: Channel, dealerId: string | null): Promise<boolean> {
   return (await shopsNear("", channel, dealerId, true)).shops.length > 0;
 }
 
@@ -61,6 +71,7 @@ export async function sendRequest(
   db: SupabaseClient,
   a: { row: Payload; channel: Channel; dealerId: string | null; photos: Uint8Array[]; keeper: string; origin: string | null },
 ): Promise<{ ok: true; sent: SentRequest } | { ok: false; message: string; status: number }> {
+  if (!requestsOn()) return { ok: false, message: REQUESTS_OFF, status: 503 };
   const near = await shopsNear(String(a.row.zip), a.channel, a.dealerId, a.row.can_move !== false);
   if (!near.ready) return { ok: false, message: REQUESTS_NOT_SET_UP, status: 503 };
   const shop = near.shops.find((s) => s.location_id === a.row.location_id);
@@ -116,22 +127,25 @@ export async function sendRequest(
 // ---- Signed in.
 
 export type RequestsData = {
-  /** True once supabase/add-service-requests.sql has run. */
+  /** True when requests are taken through the site: requestsOn(), and supabase/add-service-requests.sql has run. */
   ready: boolean;
+  /** True once supabase/add-service-shops.sql has run: a shop can choose to be listed. */
+  listing_ready: boolean;
   /** One per shop: the dealer's own switches (all off until set). */
   shops: ShopListing[];
-  /** Requests still waiting, and the ones answered in the last weeks. Newest first. */
+  /** Requests still waiting, and the ones answered in the last weeks. Newest first. Empty while requests are off. */
   list: ServiceRequest[];
 };
-export const NO_REQUESTS: RequestsData = { ready: false, shops: [], list: [] };
+export const NO_REQUESTS: RequestsData = { ready: false, listing_ready: false, shops: [], list: [] };
 
 export async function loadRequests(db: SupabaseClient, dealerId: string, shopIds: string[]): Promise<RequestsData> {
-  const [sr, rr] = await Promise.all([
-    db.from("fittings_service_shops").select("*").eq("dealer_id", dealerId).limit(500),
-    db.from("fittings_service_requests").select("*").eq("dealer_id", dealerId).order("id", { ascending: false }).limit(500),
-  ]);
-  if (sr.error || rr.error) return NO_REQUESTS;
+  const sr = await db.from("fittings_service_shops").select("*").eq("dealer_id", dealerId).limit(500);
+  if (sr.error) return NO_REQUESTS;
   const set = ((sr.data ?? []) as Payload[]).map(readListing);
+  const shops = shopIds.map((id) => set.find((s) => s.location_id === id) ?? LISTING_OFF(id));
+  if (!requestsOn()) return { ready: false, listing_ready: true, shops, list: [] };
+  const rr = await db.from("fittings_service_requests").select("*").eq("dealer_id", dealerId).order("id", { ascending: false }).limit(500);
+  if (rr.error) return { ready: false, listing_ready: true, shops, list: [] };
   const since = new Date(Date.now() - RECENT_DAYS * 86400000).toISOString();
   const list = ((rr.data ?? []) as Payload[]).map(readRequest).filter((r) => r.status === "new" || (r.handled_at ?? r.created_at) >= since);
   const waiting = list.filter((r) => r.status === "new");
@@ -147,11 +161,12 @@ export async function loadRequests(db: SupabaseClient, dealerId: string, shopIds
       for (const r of waiting) r.photo_urls = r.photos.map((p) => links.get(p) ?? "").filter(Boolean);
     }
   }
-  return { ready: true, shops: shopIds.map((id) => set.find((s) => s.location_id === id) ?? LISTING_OFF(id)), list };
+  return { ready: true, listing_ready: true, shops, list };
 }
 
 /** How many requests are waiting for an answer (for the Service tab's label). 0 before the SQL has run. */
 export async function requestsWaiting(db: SupabaseClient, dealerId: string): Promise<number> {
+  if (!requestsOn()) return 0;
   const r = await db.from("fittings_service_requests").select("id").eq("dealer_id", dealerId).eq("status", "new").limit(500);
   return r.error ? 0 : (r.data ?? []).length;
 }
@@ -178,15 +193,20 @@ export async function runServiceRequests(db: SupabaseClient, s: DealerSession, a
     const built = listingRow(a as ListingInput);
     if ("problem" in built) return bad(built.problem);
     if (built.row.on_backroad || built.row.on_dealer_site) {
-      // Shops are suggested by distance, which needs to know where the shop is.
-      const lr = await db.from(T.locations).select("zip").eq("id", shop.id).maybeSingle();
-      if (!/^\d{5}/.test(String((lr.data as { zip?: string } | null)?.zip ?? ""))) return bad("This shop has no ZIP code on file, so people can't be shown how close it is. Email Backroad Iron to add the shop's address first.", 409);
+      // Shops are listed by distance, which needs to know where the shop is; and a listed shop has to be reachable.
+      const lr = await db.from(T.locations).select("zip, phone").eq("id", shop.id).maybeSingle();
+      const at = (lr.data ?? {}) as { zip?: string | null; phone?: string | null };
+      if (!/^\d{5}/.test(String(at.zip ?? ""))) return bad("This shop has no ZIP code on file, so people can't be shown how close it is. Email Backroad Iron to add the shop's address first.", 409);
+      if (!built.row.phone && !built.row.email && !String(at.phone ?? "").trim()) return bad(NO_CONTACT, 409);
     }
     const w = await db.from("fittings_service_shops").upsert({ location_id: shop.id, dealer_id: dealerId, ...built.row, changed_by: who }, { onConflict: "location_id" });
     if (w.error) return missing(w.error) ? bad(REQUESTS_NOT_SET_UP, 503) : bad(requestProblem(w.error.message), 409);
-    await h.log("service_listing", { location_id: shop.id, detail: { shop: shop.name, ...built.row } });
+    await h.log("service_listing", { location_id: shop.id, detail: { shop: shop.name, requests: requestsOn(), ...built.row } });
     return json({ ok: true, result: await h.fresh() });
   }
+
+  // Everything below is a request through the site, which is refused while that is off.
+  if (!requestsOn()) return bad(REQUESTS_OFF, 503);
 
   if (action === "service.request.practice") {
     const dr = await db.from("fittings_dealers").select("is_test").eq("id", dealerId).maybeSingle();

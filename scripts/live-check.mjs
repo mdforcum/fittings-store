@@ -2,8 +2,9 @@
 // dealer would: rings up one part for cash, voids the sale, saves a customer
 // record, runs one practice unit through equipment (photo, hold, sold, back in
 // stock), takes one practice work order from estimate to bill and back,
-// answers two practice service requests (one written up, one passed on), and
-// checks what a worker can and can't see.
+// switches on the test shop's Service page listing and checks the public never
+// sees it and that no service request can be sent, and checks what a worker
+// can and can't see.
 //
 //   E2E_PASSWORD_FILE=<file> node scripts/live-check.mjs
 //
@@ -12,9 +13,9 @@
 // stops before touching anything. Each run leaves one voided sale on the test
 // shop's record, one voided invoice and one cancelled work order, and puts the
 // part back on its shelf. The practice unit is the same one every run; a test
-// shop's units never show to the public. Each run also leaves two answered
-// practice service requests and one more cancelled estimate; the public is
-// never offered a test shop, and the check proves a real request to it is refused.
+// shop's units never show to the public, and neither does its Service page
+// listing. (If the site ever runs with requests through the site switched on,
+// each run also answers two practice requests and cancels one more estimate.)
 //
 // Settings (environment):
 //   LIVE_URL             the site to check (default https://shop.backroadiron.com)
@@ -274,47 +275,51 @@ try {
       await shot(M, "manager-service");
     }
   }
-  // Service requests: the public is never offered a test shop, so the shop's own side is checked with practice requests.
+  // The Service page. A test shop is never on it, so its listing is switched on here and checked to stay hidden.
+  // Requests through the site are off unless the site runs with SERVICE_REQUESTS=on; either way a real request to a test shop is refused.
   const sr0 = (await post(M, { action: "service.load" })).body?.result?.service?.requests;
-  if (check("service requests are switched on", sr0?.ready === true, JSON.stringify(sr0 ?? {}).slice(0, 200)) && shop && pat) {
-    const on = await post(M, { action: "service.shops.save", location_id: shop.id, on_backroad: true, on_dealer_site: true, works_on: "Practice only", truck: true, truck_miles: "40" });
+  if (check("shops can be listed on the Service page", sr0?.listing_ready === true, JSON.stringify(sr0 ?? {}).slice(0, 200)) && shop && pat) {
+    const on = await post(M, { action: "service.shops.save", location_id: shop.id, on_backroad: true, on_dealer_site: true, phone: "217-555-0100", email: "", works_on: "Practice only", truck: true, truck_miles: "40" });
     const set = on.body?.result?.service?.requests?.shops?.find((x) => x.location_id === shop.id);
-    check("the test shop's request switches save", on.status === 200 && set?.on_backroad === true && set?.truck_miles === 40, `${on.status} ${JSON.stringify(on.body?.message ?? set ?? "")}`);
-    const page = await M.evaluate(async () => { const r = await fetch("/service"); return { status: r.status, html: await r.text() }; });
-    check("the public service page loads", page.status === 200 && page.html.includes("Get a machine fixed"), `${page.status}`);
-    const near = await M.evaluate(async () => { const r = await fetch("/api/service-request?zip=62565"); return { status: r.status, body: await r.json() }; });
-    check("the public is never offered the test shop, even with its switches on", near.status === 200 && Array.isArray(near.body?.shops) && !near.body.shops.some((x) => x.location_id === shop.id), `${near.status} ${JSON.stringify(near.body).slice(0, 200)}`);
+    check("the test shop's listing saves", on.status === 200 && set?.on_backroad === true && set?.phone === "217-555-0100" && set?.truck_miles === 40, `${on.status} ${JSON.stringify(on.body?.message ?? set ?? "")}`);
+    const page = await M.evaluate(async () => { const r = await fetch("/service?zip=62565"); return { status: r.status, html: await r.text() }; });
+    check("the public Service page loads", page.status === 200 && (page.html.includes("Find a repair shop") || page.html.includes("Get a machine fixed")), `${page.status}`);
+    check("the test shop is never on the public page, even with its listing switched on", page.status === 200 && !page.html.includes("Practice only") && !page.html.includes("217-555-0100"));
     const real = await M.evaluate(async (loc) => {
       const f = new FormData();
       for (const [k, v] of Object.entries({ location_id: loc, name: "Live Check", phone: "217-555-0100", zip: "62565", problem: "Live check: this must be refused", urgency: "soon", can_move: "yes", website: "" })) f.set(k, v);
       const r = await fetch("/api/service-request", { method: "POST", body: f });
       return { status: r.status, body: await r.json() };
     }, shop.id);
-    check("a real request can't be sent to the test shop", real.status === 409, `${real.status} ${JSON.stringify(real.body)}`);
-
-    const waitingBefore = (sr0.list ?? []).filter((x) => x.status === "new").map((x) => x.id);
-    const pr = await post(M, { action: "service.request.practice" });
-    const first = (pr.body?.result?.service?.requests?.list ?? []).find((x) => x.status === "new" && x.via === "practice" && !waitingBefore.includes(x.id));
-    if (check("a practice request lands in the shop's list", pr.status === 200 && !!first, `${pr.status} ${pr.body?.message ?? ""}`)) {
-      await M.goto("about:blank");
-      await M.goto(`${SITE}/dealer#service`, { waitUntil: "networkidle2", timeout: 60000 });
-      await waitText(M, "Requests (");
-      await M.evaluate(() => [...document.querySelectorAll(".pos-nav .tab")].find((b) => b.innerText.trim().startsWith("Requests ("))?.click());
-      check("the Service tab shows the request to answer", await waitText(M, "Practice Customer"), (await body(M)).slice(0, 300));
-      await shot(M, "manager-service-requests");
-      // Written up for the customer already on the books, so no new customer is made on every run.
-      const started = await post(M, { action: "service.request.start", id: first.id, customer_id: pat.id });
-      const made = started.body?.result?.detail?.order;
-      const tied = (started.body?.result?.service?.requests?.list ?? []).find((x) => x.id === first.id);
-      check("writing it up makes an estimate tied to the request", started.status === 200 && made?.status === "estimate" && made?.customer_id === pat.id && String(made?.complaint ?? "").includes("Practice request") && tied?.status === "started" && tied?.order_id === made?.id, `${started.status} ${started.body?.message ?? ""}`);
-      if (made?.id) await post(M, { action: "service.status", id: made.id, status: "cancelled", cancel_why: "Live check" });
-      const again = await post(M, { action: "service.request.start", id: first.id, customer_id: pat.id });
-      check("a request can't be answered twice", again.status === 409, `${again.status}`);
-      const pr2 = await post(M, { action: "service.request.practice" });
-      const second = (pr2.body?.result?.service?.requests?.list ?? []).find((x) => x.status === "new" && x.via === "practice" && !waitingBefore.includes(x.id));
-      const passed = second ? await post(M, { action: "service.request.pass", id: second.id, why: "Live check" }) : null;
-      const gone = (passed?.body?.result?.service?.requests?.list ?? []).find((x) => x.id === second?.id);
-      check("a manager passes on a request with a reason", passed?.status === 200 && gone?.status === "passed" && gone?.pass_why === "Live check", `${passed?.status} ${passed?.body?.message ?? ""}`);
+    check(sr0.ready ? "a real request can't be sent to the test shop" : "the site takes no service request: they are switched off", real.status === (sr0.ready ? 409 : 503), `${real.status} ${JSON.stringify(real.body)}`);
+    if (!sr0.ready) {
+      const none = await post(M, { action: "service.request.practice" });
+      check("and none can be made from the dealer's side", none.status === 503, `${none.status} ${none.body?.message ?? ""}`);
+    } else {
+      const waitingBefore = (sr0.list ?? []).filter((x) => x.status === "new").map((x) => x.id);
+      const pr = await post(M, { action: "service.request.practice" });
+      const first = (pr.body?.result?.service?.requests?.list ?? []).find((x) => x.status === "new" && x.via === "practice" && !waitingBefore.includes(x.id));
+      if (check("a practice request lands in the shop's list", pr.status === 200 && !!first, `${pr.status} ${pr.body?.message ?? ""}`)) {
+        await M.goto("about:blank");
+        await M.goto(`${SITE}/dealer#service`, { waitUntil: "networkidle2", timeout: 60000 });
+        await waitText(M, "Requests (");
+        await M.evaluate(() => [...document.querySelectorAll(".pos-nav .tab")].find((b) => b.innerText.trim().startsWith("Requests ("))?.click());
+        check("the Service tab shows the request to answer", await waitText(M, "Practice Customer"), (await body(M)).slice(0, 300));
+        await shot(M, "manager-service-requests");
+        // Written up for the customer already on the books, so no new customer is made on every run.
+        const started = await post(M, { action: "service.request.start", id: first.id, customer_id: pat.id });
+        const made = started.body?.result?.detail?.order;
+        const tied = (started.body?.result?.service?.requests?.list ?? []).find((x) => x.id === first.id);
+        check("writing it up makes an estimate tied to the request", started.status === 200 && made?.status === "estimate" && made?.customer_id === pat.id && String(made?.complaint ?? "").includes("Practice request") && tied?.status === "started" && tied?.order_id === made?.id, `${started.status} ${started.body?.message ?? ""}`);
+        if (made?.id) await post(M, { action: "service.status", id: made.id, status: "cancelled", cancel_why: "Live check" });
+        const again = await post(M, { action: "service.request.start", id: first.id, customer_id: pat.id });
+        check("a request can't be answered twice", again.status === 409, `${again.status}`);
+        const pr2 = await post(M, { action: "service.request.practice" });
+        const second = (pr2.body?.result?.service?.requests?.list ?? []).find((x) => x.status === "new" && x.via === "practice" && !waitingBefore.includes(x.id));
+        const passed = second ? await post(M, { action: "service.request.pass", id: second.id, why: "Live check" }) : null;
+        const gone = (passed?.body?.result?.service?.requests?.list ?? []).find((x) => x.id === second?.id);
+        check("a manager passes on a request with a reason", passed?.status === 200 && gone?.status === "passed" && gone?.pass_why === "Live check", `${passed?.status} ${passed?.body?.message ?? ""}`);
+      }
     }
   }
   await post(M, { action: "logout" });
