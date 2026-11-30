@@ -391,36 +391,42 @@ both, or neither. A new unit shows nowhere until a manager turns a switch on.
   - Another site (such as backroadiron.com) can read the same listing by calling
     `fittings_equipment_listed('backroad')` with the public key.
 
-## The dealer agreement and the staff notice (`supabase/add-terms.sql`)
+## Terms of service and the staff notice (`supabase/add-terms.sql`)
 
 Two versioned documents, written by Backroad Iron in the back office (Dealers,
 Agreements; the owner password only). **The words come from Backroad Iron's
-attorney; the site supplies none.**
+attorney; the site supplies none.** In the database the terms of service are
+kind `dealer_agreement`.
 
 - **Versions.** A draft can be saved, changed and thrown away. Publishing asks
   once more, numbers it (1, 2, 3...) and from then on the version is kept
   exactly as published: it can't be changed or deleted. A short "what changed"
-  line is shown above the words.
-- **Who is asked.** The dealer agreement: a dealership's owner accepts it for
-  the dealership; once any owner has accepted the newest version, the
-  dealership isn't asked again. The staff notice: each person with a dealer
-  login says they have read it. The notice shows above the tabs with *Read
-  it*, the words, and *I have read this*.
+  line is shown with it.
+- **Terms of service, amended from time to time.** A dealership's owner
+  accepts them once to start using the dealer page; until then the page shows
+  only the terms (an owner reads them and taps *I accept these terms for
+  (dealership)*; anyone else is told to ask an owner). Each later version is
+  published with an accept-by date: the back office picks the days (0 to 365,
+  30 to start; the last number used is kept), and the database stores the
+  date. Until then a dealership that accepted an earlier version keeps working,
+  with a popup once a browser session and a notice above the tabs. After it,
+  the page is locked until an owner accepts.
+- **Notice.** Publishing a version of the terms queues an email to each
+  dealer's alert addresses and its owners' login addresses, and a text to its
+  alert phone (test shops and switched-off dealers are skipped). They send once
+  Resend and Twilio keys are in Vercel and wait in the outbox until then.
+- **The lock.** While locked, the server refuses every other dealer action,
+  photo upload, shelf map and bin label page (status 423). A dealer with no
+  owner login can't accept, so make someone an owner first. Nothing locks
+  before `supabase/add-terms.sql` has run, or while nothing is published.
+- **The staff notice.** Each person with a dealer login says they have read
+  it, from a notice above the tabs. It doesn't lock anything.
 - **The record.** Each acceptance keeps the version, the person's name and
   email, whether they accepted as an owner, and the database's time; it is kept
   as written. A newer version published while someone is reading has to be read
-  before it can be accepted. The back office lists, per dealer, who accepted the
-  newest agreement and how many logins read the newest notice.
-- **The dealer agreement locks the dealer page.** While the newest dealer
-  agreement is published and no owner of the dealership has accepted it, the
-  dealer page shows only the agreement: an owner reads it and taps *I accept
-  this for (dealership)*; anyone else is told to ask their owner. The server
-  refuses every other dealer action, photo upload, shelf map and bin label
-  page until then (status 423). Publishing a new version locks every dealer
-  again until their owner accepts it, and a dealer with no owner login can't
-  accept, so make someone an owner first. The staff notice asks and doesn't
-  block. Nothing locks before `supabase/add-terms.sql` has run, or while
-  nothing is published.
+  before it can be accepted. The back office shows per dealer where it stands
+  (accepted, has until a date, locked, never accepted, no owner login) and how
+  many logins read the newest notice.
 
 ## Environment variables
 

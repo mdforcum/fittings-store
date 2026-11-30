@@ -179,14 +179,17 @@ export async function queueLowStock(db: SupabaseClient): Promise<number> {
 
 /**
  * One message to a dealer's alert contacts, by email and text where the dealer
- * has them. Waits in the outbox when those services aren't set up; the dealer
+ * has them, and by email to any other addresses given. Waits in the outbox when those services aren't set up; the dealer
  * still sees the news on its own page. Never throws.
  */
-export async function queueDealerNote(db: SupabaseClient, dealerId: string, subject: string, body: string, sms: string): Promise<void> {
+export async function queueDealerNote(db: SupabaseClient, dealerId: string, subject: string, body: string, sms: string, alsoEmail: string[] = []): Promise<void> {
   try {
     const d = await db.from("fittings_dealers").select("id, name, alert_email, alert_phone").eq("id", dealerId).maybeSingle();
     if (d.error || !d.data) return;
-    const rows = messagesFor(d.data as Contact, subject, body, sms).map((m) => ({ dealer_id: dealerId, topic: "other", ...m }));
+    const msgs = messagesFor(d.data as Contact, subject, body, sms);
+    // Extra addresses (such as the dealership's owners), once each.
+    for (const e of alsoEmail.map((x) => x.trim().toLowerCase()).filter(okEmail).slice(0, 5)) if (!msgs.some((m) => m.channel === "email" && m.send_to.toLowerCase() === e)) msgs.push({ channel: "email", send_to: e, subject, body });
+    const rows = msgs.map((m) => ({ dealer_id: dealerId, topic: "other", ...m }));
     if (!rows.length) return;
     const r = await db.from("fittings_alerts").insert(rows);
     if (!r.error) await sendQueued(db);

@@ -26,6 +26,8 @@ begin
   v := shop.fittings_terms_publish('dealer_agreement', 'Owner');
   select * into r from shop.fittings_terms where id = t1;
   if v <> 1 or r.version <> 1 or r.published_at is null or r.published_by <> 'Owner' then raise exception 'publish wrong: %', row_to_json(r); end if;
+  -- Terms of service get an accept-by date: 30 days unless told otherwise.
+  if r.accept_by is distinct from r.published_at + interval '30 days' then raise exception 'accept-by wrong: %', row_to_json(r); end if;
 
   -- Published is kept as written: no change, no delete.
   begin update shop.fittings_terms set body = 'changed' where id = t1; raise exception 'a published version changed';
@@ -47,7 +49,16 @@ begin
 
   -- A new version: the old acceptance stays, and the page's old version number is refused.
   insert into shop.fittings_terms (kind, title, body, summary) values ('dealer_agreement', 'Dealer agreement', 'New words.', 'Section 4 changed.') returning id into t2;
-  perform shop.fittings_terms_publish('dealer_agreement', 'Owner');
+  begin perform shop.fittings_terms_publish('dealer_agreement', 'Owner', 400); raise exception 'more than a year to accept';
+  exception when others then if sqlerrm not like '%days out of range%' then raise; end if; end;
+  begin perform shop.fittings_terms_publish('dealer_agreement', 'Owner', -1); raise exception 'negative days';
+  exception when others then if sqlerrm not like '%days out of range%' then raise; end if; end;
+  -- An accept-by date can't be set on a draft by hand.
+  begin update shop.fittings_terms set accept_by = now() where id = t2; raise exception 'accept-by on a draft';
+  exception when check_violation then null; end;
+  perform shop.fittings_terms_publish('dealer_agreement', 'Owner', 14);
+  select * into r from shop.fittings_terms where id = t2;
+  if r.accept_by is distinct from r.published_at + interval '14 days' then raise exception 'accept-by not 14 days: %', row_to_json(r); end if;
   begin perform shop.fittings_terms_accept('dealer_agreement', 1, owner); raise exception 'accepted an old version';
   exception when others then if sqlerrm not like '%newer version%' then raise; end if; end;
   perform shop.fittings_terms_accept('dealer_agreement', 2, owner);
@@ -56,6 +67,7 @@ begin
   -- The staff notice: anyone with a login.
   insert into shop.fittings_terms (kind, title, body) values ('staff_notice', 'Staff notice', 'How we keep customer details.');
   perform shop.fittings_terms_publish('staff_notice', 'Owner');
+  if (select accept_by from shop.fittings_terms where kind = 'staff_notice' and version = 1) is not null then raise exception 'the staff notice got an accept-by date'; end if;
   perform shop.fittings_terms_accept('staff_notice', 1, kim);
   if (select count(*) from shop.fittings_terms_accepted a join shop.fittings_terms t on t.id = a.terms_id where t.kind = 'staff_notice') <> 1 then raise exception 'staff notice not kept'; end if;
 

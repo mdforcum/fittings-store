@@ -179,7 +179,7 @@ export function eventText(e: { action: string; user_name: string; detail?: Recor
     case "service_invoiced":
       return `${who} billed work order ${String(d.number ?? "")}${d.customer ? ` to ${String(d.customer)}` : ""} for $${(Number(d.total_cents ?? 0) / 100).toFixed(2)} (invoice ${String(d.invoice ?? "")})`;
     case "terms_accepted":
-      return d.kind === "dealer_agreement" ? `${who} accepted version ${String(d.version ?? "")} of the dealer agreement for the dealership` : `${who} read version ${String(d.version ?? "")} of the staff notice`;
+      return d.kind === "dealer_agreement" ? `${who} accepted version ${String(d.version ?? "")} of the terms of service for the dealership` : `${who} read version ${String(d.version ?? "")} of the staff notice`;
     case "service_clock_on":
       return `${who} clocked on a work order`;
     case "service_clock_off":

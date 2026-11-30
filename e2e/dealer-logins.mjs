@@ -366,13 +366,16 @@ try {
     r = await admin({ action: "terms.draft.save", kind: "dealer_agreement", title: "Dealer agreement", body: "x" });
     check("before it is switched on, the back office says so", !r.ok, JSON.stringify(r));
     // The fake database, as add-terms.sql writes it.
-    Object.assign(PKS, { fittings_terms: ["id"], fittings_terms_accepted: ["id"] });
+    Object.assign(PKS, { fittings_terms: ["id"], fittings_terms_accepted: ["id"], fittings_alerts: ["id"] });
+    DEFAULTS.fittings_alerts = () => ({ id: Math.max(0, ...db.fittings_alerts.map((x) => x.id)) + 1, order_id: null, status: "queued", error: "", created_at: NOW(), sent_at: null });
     db.fittings_terms = []; db.fittings_terms_accepted = []; let tid = 0, aid = 0;
     DEFAULTS.fittings_terms = () => ({ id: ++tid, version: null, summary: "", written_by: "", created_at: NOW(), updated_at: NOW(), published_at: null, published_by: "" });
-    rpcs.fittings_terms_publish = ({ p_kind, p_by_name }) => {
+    rpcs.fittings_terms_publish = ({ p_kind, p_by_name, p_days = 30 }) => {
       const d = db.fittings_terms.find((t) => t.kind === p_kind && !t.published_at); if (!d) throw new Error("no draft"); if (!d.body.trim()) throw new Error("nothing written");
+      if (!Number.isInteger(p_days) || p_days < 0 || p_days > 365) throw new Error("days out of range");
       const v = Math.max(0, ...db.fittings_terms.filter((t) => t.kind === p_kind && t.version).map((t) => t.version)) + 1;
-      Object.assign(d, { version: v, published_at: NOW(), published_by: p_by_name }); return v;
+      const at = new Date();
+      Object.assign(d, { version: v, published_at: at.toISOString(), published_by: p_by_name, accept_by: p_kind === "dealer_agreement" ? new Date(at.getTime() + p_days * 86400000).toISOString() : null }); return v;
     };
     rpcs.fittings_terms_accept = ({ p_kind, p_version, p_user }) => {
       const t = db.fittings_terms.filter((x) => x.kind === p_kind && x.version).sort((a, b) => b.version - a.version)[0]; if (!t) throw new Error("nothing published");
@@ -394,58 +397,90 @@ try {
     check("an empty draft can be saved but not published", !r.ok && r.message === "Write the words before publishing." && db.fittings_terms.length === 1);
     await S.goto("about:blank"); await S.goto(APP + "/admin#terms", { waitUntil: "networkidle0" }); await sleep(900);
     let t = await txt(S);
-    check("the back office Agreements page says the words are the attorney's and nothing is filled in", t.includes("AGREEMENTS") && t.includes("Write each version with your attorney's words; nothing is filled in for you.") && t.includes("A dealership's owner accepts it for the dealership.") && t.includes("Each person with a dealer login says they have read it."), t.slice(0, 600));
+    check("the back office Agreements page says the words are the attorney's and nothing is filled in", t.includes("AGREEMENTS") && t.includes("Write each version with your attorney's words; nothing is filled in for you.") && !/dealer agreement/i.test(t) && t.includes("A dealership's owner accepts them for the dealership.") && t.includes("The terms of service can be amended from time to time") && t.includes("Each person with a dealer login says they have read it."), t.slice(0, 600));
     await S.evaluate(() => { const ta = document.querySelector(".terms-kind textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "Attorney's words go here.\n\nSection 2."); ta.dispatchEvent(new Event("input", { bubbles: true })); });
     await S.evaluate(() => [...document.querySelector(".terms-kind").querySelectorAll("button")].find((b) => b.innerText.trim() === "Save the draft").click()); await sleep(900);
     check("the owner saves the draft from the page", db.fittings_terms[0].body === "Attorney's words go here.\n\nSection 2." && !db.fittings_terms[0].published_at && db.fittings_terms[0].written_by === "Owner");
     await S.evaluate(() => [...document.querySelector(".terms-kind").querySelectorAll("button")].find((b) => b.innerText.trim() === "Publish this as version 1").click()); await sleep(300);
     t = await txt(S);
-    check("publishing asks once more, and says it can never be changed", t.includes("Once published, version 1 can never be changed or taken back, and every dealer's page locks until an owner of that dealership accepts it. Has your attorney approved these exact words?"));
+    check("the first publish says every dealer is locked until an owner accepts, and asks for no days", t.includes("Once published, version 1 can never be changed or taken back. No dealership has accepted terms of service before, so every dealer's page locks until an owner of that dealership accepts them.") && t.includes("Has your attorney approved these exact words?") && !t.includes("Days dealers have to accept"), t.slice(t.indexOf("Once published"), t.indexOf("Once published") + 300));
     await S.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Yes, publish it").click()); await sleep(900);
     check("published as version 1", db.fittings_terms[0].version === 1 && !!db.fittings_terms[0].published_at && db.fittings_terms[0].published_by === "Owner");
+    const mail1 = db.fittings_alerts.filter((x) => x.subject === "Backroad Iron terms of service: version 1");
+    check("publishing sends each dealer an email, to its owners too, that the page stays locked until an owner accepts", mail1.some((x) => x.dealer_id === MCD && x.send_to === "doc@mccormick.example" && x.body.includes("The dealer page stays locked until an owner does.")) && mail1.some((x) => x.dealer_id === MCD && x.send_to === "kim@mccormick.example") && !mail1.some((x) => x.send_to === "lee@mccormick.example"), JSON.stringify(mail1.map((x) => [x.send_to, x.channel])));
     r = await admin({ action: "terms.draft.save", kind: "staff_notice", title: "Staff notice", body: "How we keep customer details." });
     r = await admin({ action: "terms.publish", kind: "staff_notice" });
-    check("the staff notice is published too", r.ok && db.fittings_terms.find((x) => x.kind === "staff_notice").version === 1);
+    check("the staff notice is published too, and sends nothing", r.ok && db.fittings_terms.find((x) => x.kind === "staff_notice").version === 1 && db.fittings_terms.find((x) => x.kind === "staff_notice").accept_by === null && !db.fittings_alerts.some((x) => x.subject.includes("Staff notice")));
 
-    // The dealer side: nothing works until an owner accepts the agreement.
+    // Never accepted: the dealer page does nothing until an owner accepts.
     await O.reload({ waitUntil: "networkidle0" }); await sleep(700);
     t = await txt(O);
-    check("an owner sees only the dealer agreement, with its words as published, until they accept it", t.includes("Please read and accept the dealer agreement for McCormick Diesel (Version 1, published") && t.includes("The dealer page opens once you do.") && t.includes("Attorney's words go here. Section 2.") && t.includes("Your name, the version and the time are kept on the record.") && !t.includes("To pull") && !t.includes("Please read the staff notice"), t.slice(0, 500));
+    check("an owner sees only the terms of service, with the words as published, until they accept", t.includes("Before McCormick Diesel can use the dealer page, an owner needs to accept Backroad Iron's terms of service.") && t.includes("The dealer page opens once you accept.") && t.includes("Attorney's words go here. Section 2.") && t.includes("Your name, the version and the time are kept on the record.") && !t.includes("To pull") && !t.includes("Please read the staff notice"), t.slice(0, 600));
     const W = await pg("lee@mccormick.example");
     t = await txt(W);
-    check("a worker sees that the page opens once an owner accepts, and nothing else", t.includes("The dealer page opens once an owner of McCormick Diesel accepts the dealer agreement.") && !t.includes("To pull") && !t.includes("Attorney's words"), t.slice(0, 400));
+    check("a worker is told to ask an owner, and sees nothing else", t.includes("Ask your owner to sign in and accept them") && t.includes("Only an owner of McCormick Diesel can accept them.") && !t.includes("To pull") && !t.includes("I accept these terms"), t.slice(0, 400));
     r = await post(W, { action: "map.load" });
-    check("the server refuses a worker's work while the agreement isn't accepted", r.status === 423 && r.message.startsWith("The dealer page opens once an owner"), JSON.stringify(r));
+    check("the server refuses a worker's work while the terms aren't accepted", r.status === 423 && r.message.startsWith("The dealer page opens once an owner"), JSON.stringify(r));
     r = await post(O, { action: "pos.customer.find", q: "Dale" });
     check("and an owner's too, until they accept", r.status === 423);
     r = await post(W, { action: "terms.accept", kind: "dealer_agreement", version: 1 });
-    check("a worker can't accept the agreement for the dealership", r.status === 403 && r.message === "Only an owner of the dealership can accept the dealer agreement.");
-    await O.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "I accept this for McCormick Diesel").click()); await sleep(1200);
+    check("a worker can't accept for the dealership", r.status === 403 && r.message === "Only an owner of the dealership can accept the terms of service.");
+    await O.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "I accept these terms for McCormick Diesel").click()); await sleep(1200);
     const acc = db.fittings_terms_accepted.find((a) => a.as_owner);
     check("the owner's acceptance is kept with who, which version and when", !!acc && acc.user_name === "Doc" && acc.dealer_id === MCD && acc.terms_id === db.fittings_terms[0].id && ev("terms_accepted").at(-1)?.detail.kind === "dealer_agreement");
     t = await txt(O);
-    check("once accepted, the dealer page opens and asks only about the staff notice", !t.includes("Please read and accept the dealer agreement") && t.includes("To pull") && t.includes("Please read the staff notice"), t.slice(0, 400));
+    check("once accepted, the dealer page opens and asks only about the staff notice", !t.includes("Backroad Iron's terms of service") && t.includes("To pull") && t.includes("Please read the staff notice"), t.slice(0, 400));
     r = await post(W, { action: "map.load" });
     check("and the worker's work goes through again", r.status !== 423, JSON.stringify(r).slice(0, 200));
     await W.reload({ waitUntil: "networkidle0" }); await sleep(700);
-    check("a worker's page opens, asking only about the staff notice", (await txt(W)).includes("To pull") && (await txt(W)).includes("Please read the staff notice") && !(await txt(W)).includes("dealer agreement"));
+    check("a worker's page opens, asking only about the staff notice", (await txt(W)).includes("To pull") && (await txt(W)).includes("Please read the staff notice") && !(await txt(W)).includes("terms of service"));
     const K2 = await pg("kim@mccormick.example");
-    check("another owner of the same dealership isn't asked again", !(await txt(K2)).includes("Please read and accept the dealer agreement"));
+    check("another owner of the same dealership isn't asked again", !(await txt(K2)).includes("terms of service"));
     await W.evaluate(() => document.querySelector(".po-terms button").click()); await sleep(300);
     await W.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "I have read this").click()); await sleep(1200);
     check("a worker says they read the notice, and isn't asked again", db.fittings_terms_accepted.some((a) => a.user_id === person("Lee").id && !a.as_owner) && !(await txt(W)).includes("Please read the staff notice"));
-    // A new version locks the page again, and an old version number is refused.
-    r = await admin({ action: "terms.draft.save", kind: "dealer_agreement", title: "Dealer agreement", body: "New words.", summary: "Section 2 changed." });
-    r = await admin({ action: "terms.publish", kind: "dealer_agreement" });
+
+    // An amendment: time to accept, a popup and an email, then a lock once the date passes.
+    r = await admin({ action: "terms.draft.save", kind: "dealer_agreement", title: "Terms of service", body: "New words.", summary: "Section 2 changed." });
+    r = await admin({ action: "terms.publish", kind: "dealer_agreement", days: "400" });
+    check("more than a year to accept is refused", !r.ok && r.message === "Pick from 0 to 365 days.");
+    await S.goto("about:blank"); await S.goto(APP + "/admin#terms", { waitUntil: "networkidle0" }); await sleep(900);
+    await S.evaluate(() => [...document.querySelector(".terms-kind").querySelectorAll("button")].find((b) => b.innerText.trim() === "Publish this as version 2").click()); await sleep(300);
+    await S.evaluate(() => { const l = [...document.querySelectorAll(".terms-kind label")].find((x) => x.innerText.trim().startsWith("Days dealers have to accept")); const el = l.querySelector("input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "14"); el.dispatchEvent(new Event("input", { bubbles: true })); });
+    await sleep(200);
+    t = await txt(S);
+    check("an amendment asks how many days dealers get, and says what happens", t.includes("Every dealer gets a popup, an email and a text. Dealers who accepted an earlier version keep working for 14 days, then their page locks until an owner accepts."), t.slice(t.indexOf("Days dealers"), t.indexOf("Days dealers") + 400));
+    await S.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Yes, publish it").click()); await sleep(1200);
+    const v2 = db.fittings_terms.find((x) => x.kind === "dealer_agreement" && x.version === 2);
+    check("version 2 is published with 14 days to accept", !!v2 && Math.abs(Date.parse(v2.accept_by) - Date.parse(v2.published_at) - 14 * 86400000) < 5000, JSON.stringify(v2));
+    const mail2 = db.fittings_alerts.filter((x) => x.subject === "Backroad Iron terms of service: version 2" && x.dealer_id === MCD);
+    check("dealers are emailed what changed and the date to accept by", mail2.some((x) => x.send_to === "doc@mccormick.example" && x.body.includes("What changed: Section 2 changed.") && x.body.includes("If they aren't accepted by then, the dealer page locks until an owner accepts them.")), JSON.stringify(mail2.map((x) => x.body)).slice(0, 400));
     r = await post(O, { action: "terms.accept", kind: "dealer_agreement", version: 1 });
     check("accepting an old version after a new one came out is refused", r.status === 409 && r.message.startsWith("A newer version came out while you were reading."));
-    await O.reload({ waitUntil: "networkidle0" }); await sleep(700);
-    check("a new version locks the page until it's accepted, and says what changed", (await txt(O)).includes("Please read and accept the dealer agreement for McCormick Diesel (Version 2") && (await txt(O)).includes("Section 2 changed.") && !(await txt(O)).includes("To pull"));
+    await O.goto("about:blank"); await O.goto(APP + "/dealer", { waitUntil: "networkidle0" }); await sleep(900);
+    t = await txt(O);
+    check("before the date, the owner gets a popup and the page keeps working", (await O.evaluate(() => !!document.querySelector("dialog[open]"))) && t.includes("Backroad Iron has updated its terms of service. Please read and accept them for McCormick Diesel by") && t.includes("What changed: Section 2 changed.") && t.includes("To pull"), t.slice(0, 500));
+    await O.evaluate(() => [...document.querySelectorAll("dialog button")].find((b) => b.innerText.trim() === "Remind me later").click()); await sleep(300);
+    check("the popup closes, and a notice stays above the tabs", !(await O.evaluate(() => !!document.querySelector("dialog[open]"))) && (await txt(O)).includes("Read them"));
+    await O.reload({ waitUntil: "networkidle0" }); await sleep(800);
+    check("the popup shows once a session", !(await O.evaluate(() => !!document.querySelector("dialog[open]"))));
     r = await post(W, { action: "map.load" });
-    check("and the worker is locked out again", r.status === 423);
+    check("a worker's work still goes through before the date", r.status !== 423);
+    await W.reload({ waitUntil: "networkidle0" }); await sleep(800);
+    t = await txt(W);
+    check("a worker is told an owner needs to accept by the date", t.includes("An owner of McCormick Diesel needs to accept them by") && !t.includes("Read and accept now"), t.slice(0, 400));
+    // The date passes without an owner accepting.
+    v2.accept_by = new Date(Date.now() - 60000).toISOString();
+    r = await post(W, { action: "map.load" });
+    check("once the date passes, the server refuses the dealer's work", r.status === 423);
+    await O.reload({ waitUntil: "networkidle0" }); await sleep(800);
+    t = await txt(O);
+    check("and the owner's page is locked until they accept", t.includes("The date to accept the new terms of service") && t.includes("has passed, so the dealer page is locked until an owner of McCormick Diesel accepts them.") && !t.includes("To pull") && t.includes("What changed: Section 2 changed."), t.slice(0, 500));
     await S.goto("about:blank"); await S.goto(APP + "/admin#terms", { waitUntil: "networkidle0" }); await sleep(900);
     t = await txt(S);
-    check("the back office shows who accepted the newest version, and how many read the notice", t.includes("Who has accepted version 2") && t.includes("McCormick Diesel Not yet") && t.includes("Who has read version 1") && /McCormick Diesel 1 of \d/.test(t), t.slice(t.indexOf("Who has"), t.indexOf("Who has") + 300));
+    check("the back office shows where each dealer stands", t.includes("Where they stand") && t.includes("Version 1 accepted by Doc") && t.includes("Locked: the date to accept the newest has passed.") && /Who has read version 1.*McCormick Diesel 1 of \d/.test(t), t.slice(t.indexOf("Who has"), t.indexOf("Who has") + 500));
+    await O.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "I accept these terms for McCormick Diesel").click()); await sleep(1200);
+    check("an owner accepts and the page opens again", (await txt(O)).includes("To pull") && db.fittings_terms_accepted.some((a) => a.terms_id === v2.id && a.as_owner));
     r = await admin({ action: "terms.draft.save", kind: "staff_notice", title: "Staff notice", body: "Draft two." });
     r = await admin({ action: "terms.draft.delete", kind: "staff_notice" });
     check("a draft can be thrown away; published versions stay", r.ok && db.fittings_terms.filter((x) => x.kind === "staff_notice").length === 1 && db.fittings_terms.filter((x) => x.kind === "dealer_agreement").length === 2);

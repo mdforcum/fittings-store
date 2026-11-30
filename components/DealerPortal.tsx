@@ -18,7 +18,7 @@ import { KIND_LABEL, monthName, monthOf, totals, type SettlementRow } from "@/li
 import SpaceMapper from "./admin/SpaceMapper";
 import { Toast, type ToastState } from "./ui";
 import { TEST_SHOP_NOTICE } from "@/lib/test-shop";
-import DealerTerms, { AgreementGate } from "./DealerTerms";
+import DealerTerms, { TermsDue, TermsGate } from "./DealerTerms";
 import DealerEquipment from "./DealerEquipment";
 import DealerService from "./DealerService";
 
@@ -673,7 +673,7 @@ export default function DealerPortal() {
       <main className="wrap portal" ref={page}>
         <header className="po-top">
           <div>
-            <p className="eyebrow">Dealer agreement</p>
+            <p className="eyebrow">Terms of service</p>
             <h1>{data.dealer.name}</h1>
             <p className="hint po-who">Signed in as {data.me.name}.</p>
           </div>
@@ -683,7 +683,7 @@ export default function DealerPortal() {
             </button>
           </div>
         </header>
-        <AgreementGate agreement={data.terms.agreement} dealerName={data.dealer.name} supportEmail={data.support_email} call={call} onDone={() => void load()} />
+        <TermsGate tos={data.terms.tos} state={data.terms.tos_state} owner={data.me.owner} dealerName={data.dealer.name} supportEmail={data.support_email} call={call} onDone={() => void load()} />
       </main>
     );
   }
@@ -742,7 +742,8 @@ export default function DealerPortal() {
           </button>
         </div>
       </header>
-      {data.terms?.ready && <DealerTerms agreement={null} notice={data.terms.notice} dealerName={data.dealer.name} call={call} onDone={() => void load()} />}
+      {data.terms?.ready && data.terms.tos_state === "due" && data.terms.tos && <TermsDue tos={data.terms.tos} owner={data.me.owner} dealerName={data.dealer.name} call={call} onDone={() => void load()} />}
+      {data.terms?.ready && <DealerTerms notice={data.terms.notice} call={call} onDone={() => void load()} />}
       <nav className="po-tabs" aria-label="Views">
         {(
           [

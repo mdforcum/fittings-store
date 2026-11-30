@@ -1,18 +1,24 @@
 -- ---------------------------------------------------------------------------
--- The dealer agreement and the staff notice: versioned slots.
+-- The terms of service (kind 'dealer_agreement') and the staff notice:
+-- versioned slots.
 --
 -- Backroad Iron writes each version (the words come from its attorney; none
 -- are supplied here), publishes it, and from then on it is kept exactly as
--- published. A dealer's owner accepts the dealer agreement for the
--- dealership; each person with a login reads the staff notice and says so.
--- Who accepted which version, and when, is kept as written.
+-- published. Backroad Iron can amend the terms of service from time to time:
+-- each new version carries an accept-by date, set when it is published. A
+-- dealer's owner accepts for the dealership; each person with a login reads
+-- the staff notice and says so. Who accepted which version, and when, is kept
+-- as written.
 --
 --   fittings_terms             one version of one document
 --   fittings_terms_accepted    one person's acceptance of one version
 --   fittings_terms_publish()   publish a draft: it can never change again
 --   fittings_terms_accept()    accept the newest published version
 --
--- Nothing is blocked by these yet: the dealer page asks, it doesn't lock.
+-- The dealer page does the locking (lib/terms.ts agreementState): a dealership
+-- that has never accepted the terms of service can't use it until an owner
+-- does; one that accepted an earlier version keeps working until the newest
+-- version's accept-by date, then locks until an owner accepts.
 --
 -- Needs add-dealer-owners.sql. Safe to run more than once.
 -- ---------------------------------------------------------------------------
@@ -31,9 +37,14 @@ create table if not exists shop.fittings_terms (
   updated_at timestamptz not null default now(),
   published_at timestamptz,
   published_by text not null default '',
+  -- Terms of service only: the last moment a dealership that accepted an earlier version can keep working without accepting this one.
+  accept_by timestamptz,
   check ((version is null) = (published_at is null)),
+  check (accept_by is null or (kind = 'dealer_agreement' and published_at is not null and accept_by >= published_at)),
   unique (kind, version)
 );
+-- For a copy of this file run before accept-by dates were added.
+alter table shop.fittings_terms add column if not exists accept_by timestamptz;
 -- At most one draft per kind.
 create unique index if not exists fittings_terms_one_draft on shop.fittings_terms(kind) where published_at is null;
 
@@ -77,8 +88,11 @@ drop trigger if exists fittings_terms_accepted_frozen on shop.fittings_terms_acc
 create trigger fittings_terms_accepted_frozen before update or delete on shop.fittings_terms_accepted
   for each row execute function shop.fittings_frozen();
 
--- Publish the draft of a kind as the next version. From then on it can't change.
-create or replace function shop.fittings_terms_publish(p_kind text, p_by_name text)
+-- Publish the draft of a kind as the next version. From then on it can't
+-- change. For the terms of service, p_days is how many days a dealership that
+-- accepted an earlier version has to accept this one (0 to 365).
+drop function if exists shop.fittings_terms_publish(text, text);
+create or replace function shop.fittings_terms_publish(p_kind text, p_by_name text, p_days integer default 30)
 returns integer language plpgsql security definer set search_path = shop, public as $$
 declare
   d fittings_terms%rowtype;
@@ -87,9 +101,12 @@ begin
   select * into d from fittings_terms where kind = p_kind and published_at is null for update;
   if not found then raise exception 'no draft'; end if;
   if length(btrim(d.body)) = 0 then raise exception 'nothing written'; end if;
+  if p_days is null or p_days < 0 or p_days > 365 then raise exception 'days out of range'; end if;
   select coalesce(max(version), 0) + 1 into v from fittings_terms where kind = p_kind;
   perform set_config('shop.terms_publish', 'on', true);
-  update fittings_terms set version = v, published_at = now(), published_by = left(coalesce(p_by_name, ''), 80) where id = d.id;
+  update fittings_terms set version = v, published_at = now(), published_by = left(coalesce(p_by_name, ''), 80),
+    accept_by = case when p_kind = 'dealer_agreement' then now() + make_interval(days => p_days) end
+    where id = d.id;
   perform set_config('shop.terms_publish', '', true);
   return v;
 end; $$;
@@ -125,9 +142,9 @@ revoke all on shop.fittings_terms, shop.fittings_terms_accepted from anon, authe
 grant select, insert, update, delete on shop.fittings_terms to service_role;
 grant select on shop.fittings_terms_accepted to service_role;
 revoke all on function shop.fittings_terms_guard() from public, anon, authenticated;
-revoke all on function shop.fittings_terms_publish(text, text) from public, anon, authenticated;
+revoke all on function shop.fittings_terms_publish(text, text, integer) from public, anon, authenticated;
 revoke all on function shop.fittings_terms_accept(text, integer, uuid) from public, anon, authenticated;
-grant execute on function shop.fittings_terms_publish(text, text) to service_role;
+grant execute on function shop.fittings_terms_publish(text, text, integer) to service_role;
 grant execute on function shop.fittings_terms_accept(text, integer, uuid) to service_role;
 
 notify pgrst, 'reload schema';

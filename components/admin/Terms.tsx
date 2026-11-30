@@ -1,11 +1,11 @@
 "use client";
-// Back office: the dealer agreement and the staff notice. The owner writes a
+// Back office: the terms of service and the staff notice. The owner writes a
 // version (the words come from the attorney; none are supplied here), checks
 // it, and publishes it. A published version is kept exactly as published.
 // Below, who has accepted the newest of each.
 import { useState } from "react";
 import type { AdminData } from "@/lib/admin-types";
-import { KIND_WHO, KIND_WORDS, TERMS_KINDS, current, versionText, type TermsKind } from "@/lib/terms";
+import { ACCEPT_DAYS_MAX, KIND_WHO, KIND_WORDS, TERMS_KINDS, acceptByText, current, versionText, type TermsKind, type TosState } from "@/lib/terms";
 import type { Act, Say } from "../Admin";
 
 const when = (iso: string) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "");
@@ -22,7 +22,7 @@ export default function Terms({ data, act, say }: { data: AdminData; act: Act; s
         </div>
       </div>
       <p className="hint">
-        Write each version with your attorney&apos;s words; nothing is filled in for you. Once published, a version is kept exactly as it was published, and dealers are asked to accept it on their dealer page. A dealer&apos;s page is locked until an owner of that dealership accepts the newest dealer agreement, so publishing a new version locks every dealer until their owner accepts it. A dealer with no owner login can&apos;t accept it: make someone an owner first. The staff notice doesn&apos;t lock anything.
+        Write each version with your attorney&apos;s words; nothing is filled in for you. Once published, a version is kept exactly as it was published. The terms of service can be amended from time to time: a dealership accepts them once to start using the dealer page, and each new version gets an accept-by date. Dealers hear about it by a popup on the dealer page and by email and text. A dealership that hasn&apos;t accepted by the date is locked out of the dealer page until an owner accepts. A dealer with no owner login can&apos;t accept: make someone an owner first. The staff notice doesn&apos;t lock anything.
       </p>
       {TERMS_KINDS.map((k) => (
         <Kind key={k} kind={k} data={data} act={act} say={say} />
@@ -39,6 +39,9 @@ function Kind({ kind, data, act, say }: { kind: TermsKind; data: AdminData; act:
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
+  const [days, setDays] = useState(String(data.terms.accept_days));
+  const tos = kind === "dealer_agreement";
+  const firstEver = !live;
 
   async function run(action: string, extra: Record<string, unknown>, done: string) {
     setBusy(true);
@@ -52,7 +55,10 @@ function Kind({ kind, data, act, say }: { kind: TermsKind; data: AdminData; act:
     <div className="panel terms-kind">
       <h2>{KIND_WORDS[kind]}</h2>
       <p className="hint">{KIND_WHO[kind]}</p>
-      <p>{live ? `Now in force: ${versionText(live)}.` : "Nothing published yet."}</p>
+      <p>
+        {live ? `Now in force: ${versionText(live)}.` : "Nothing published yet."}
+        {tos && live?.accept_by ? ` Dealers who accepted an earlier version have until ${acceptByText(live.accept_by)} to accept it.` : ""}
+      </p>
 
       <fieldset className="form" disabled={busy}>
         <legend>{draft ? "Draft of the next version" : "Write the next version"}</legend>
@@ -86,11 +92,23 @@ function Kind({ kind, data, act, say }: { kind: TermsKind; data: AdminData; act:
         {draft && <p className="hint">Draft last saved {when(draft.updated_at)}{draft.written_by ? ` by ${draft.written_by}` : ""}. Publishing uses the saved draft; save first if you changed it.</p>}
         {confirm && (
           <div className="panel">
+            {tos && !firstEver && (
+              <label>
+                Days dealers have to accept it before their page locks (0 to {ACCEPT_DAYS_MAX})
+                <input className="field" inputMode="numeric" value={days} maxLength={3} onChange={(e) => setDays(e.target.value.replace(/[^0-9]/g, ""))} />
+              </label>
+            )}
             <p>
-              Once published, version {(live?.version ?? 0) + 1} can never be changed or taken back, and {kind === "dealer_agreement" ? "every dealer's page locks until an owner of that dealership accepts it" : "everyone with a dealer login is asked to read it"}. Has your attorney approved these exact words?
+              Once published, version {(live?.version ?? 0) + 1} can never be changed or taken back.{" "}
+              {tos
+                ? firstEver
+                  ? "No dealership has accepted terms of service before, so every dealer's page locks until an owner of that dealership accepts them. Every dealer gets an email and text."
+                  : `Every dealer gets a popup, an email and a text. Dealers who accepted an earlier version keep working for ${days || "0"} ${days === "1" ? "day" : "days"}, then their page locks until an owner accepts. A dealer that never accepted stays locked until it does.`
+                : "Everyone with a dealer login is asked to read it."}{" "}
+              Has your attorney approved these exact words?
             </p>
             <div className="inline">
-              <button type="button" className="btn" onClick={() => void run("terms.publish", {}, "Published.")}>
+              <button type="button" className="btn" onClick={() => void run("terms.publish", tos ? { days: firstEver ? 0 : days } : {}, tos ? "Published. Each dealer has been sent an email and text, or they will be once email and text are set up." : "Published.")}>
                 Yes, publish it
               </button>
               <button type="button" className="btn ghost" onClick={() => setConfirm(false)}>
@@ -134,7 +152,7 @@ function Kind({ kind, data, act, say }: { kind: TermsKind; data: AdminData; act:
             <thead>
               <tr>
                 <th scope="col">Dealer</th>
-                <th scope="col">{kind === "dealer_agreement" ? "Accepted" : "Logins that read it"}</th>
+                <th scope="col">{tos ? "Where they stand" : "Logins that read it"}</th>
               </tr>
             </thead>
             <tbody>
@@ -144,7 +162,7 @@ function Kind({ kind, data, act, say }: { kind: TermsKind; data: AdminData; act:
                     {d.name}
                     {d.test ? " (test shop)" : ""}
                   </td>
-                  <td data-label={kind === "dealer_agreement" ? "Accepted" : "Read it"}>{kind === "dealer_agreement" ? (d.agreement ? `${d.agreement.by}, ${when(d.agreement.at)}` : "Not yet") : `${d.notice_read} of ${d.logins}`}</td>
+                  <td data-label={tos ? "Where they stand" : "Read it"}>{tos ? standing(d) : `${d.notice_read} of ${d.logins}`}</td>
                 </tr>
               ))}
             </tbody>
@@ -153,4 +171,16 @@ function Kind({ kind, data, act, say }: { kind: TermsKind; data: AdminData; act:
       )}
     </div>
   );
+}
+
+type Row = { tos_state: TosState; accept_by: string | null; agreement: { by: string; at: string; version: number } | null; owners: number };
+/** One dealer's standing with the terms of service, in plain words. */
+function standing(d: Row): string {
+  const noOwner = d.owners === 0 ? " No owner login: make someone an owner so they can accept." : "";
+  const last = d.agreement ? `Version ${d.agreement.version} accepted by ${d.agreement.by}, ${when(d.agreement.at)}.` : "";
+  if (d.tos_state === "ok") return last;
+  if (d.tos_state === "first") return `Never accepted: locked until an owner accepts.${noOwner}`;
+  if (d.tos_state === "due") return `${last} Has until ${d.accept_by ? acceptByText(d.accept_by) : "the date"} to accept the newest.${noOwner}`;
+  if (d.tos_state === "late") return `${last} Locked: the date to accept the newest has passed.${noOwner}`;
+  return "";
 }

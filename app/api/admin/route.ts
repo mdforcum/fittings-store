@@ -972,7 +972,7 @@ export async function POST(req: Request) {
       result = {};
     } else if (action.startsWith("terms.")) {
       try {
-        result = await runTerms(db, action, body, me.name);
+        result = await runTerms(db, action, body, me.name, origin);
       } catch (e) {
         return json({ ok: false, message: e instanceof Error ? e.message : "That didn't save. Try again." }, 400);
       }
