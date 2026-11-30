@@ -14,7 +14,7 @@ import type { DealerSession } from "./dealer-session";
 import { EXEMPT_REASONS, NO_RATE, dayIn, paymentProblem, posKey, rateOn, readCustomer, readRates, readSettings, saleNumber, type ExemptReason, type PayKind, type Payment } from "./pos";
 import { NEEDS_DRAWER } from "./pos-drawers";
 import {
-  APPROVAL_WAYS, MANAGERS_ONLY, RATE_MAX_CENTS, SERVICE_NOT_SET_UP, lineFor, machineName, nextStatuses, orderRow, orderTotals, readOrder, readServiceLine, readServiceSettings, serviceKey, serviceProblem, workOrderNumber,
+  APPROVAL_WAYS, MANAGERS_ONLY, PRINT_NOTE_MAX, RATE_MAX_CENTS, SERVICE_NOT_SET_UP, lineFor, machineName, nextStatuses, orderRow, orderTotals, readOrder, readServiceLine, readServiceSettings, serviceKey, serviceProblem, workOrderNumber,
   type ApprovalWay, type LineInput, type OrderEvent, type OrderStatus, type ServiceLine, type ServiceSettings, type WorkOrder,
 } from "./service";
 import { NO_REQUESTS, loadRequests, runServiceRequests, type RequestsData } from "./service-requests-server";
@@ -36,8 +36,8 @@ export type ServiceData = {
   tax_default_on: boolean;
   pay_kinds: PayKind[];
   allow_account: boolean;
-  /** The dealer's shops, each with today's sales tax rate if one is set. */
-  locations: Array<{ id: string; name: string; code: string; rate: number | null }>;
+  /** The dealer's shops, each with today's sales tax rate if one is set, and its address and phone for the top of a printed job. */
+  locations: Array<{ id: string; name: string; code: string; rate: number | null; street: string; town: string; phone: string }>;
   team: Array<{ id: string; name: string }>;
   customers: Array<{ id: string; name: string; company: string; on_account: boolean }>;
   /** Every job still in the shop, and the ones finished in the last weeks. Newest first. */
@@ -45,7 +45,9 @@ export type ServiceData = {
   /** Requests for service from the public, and each shop's switches for taking them (supabase/add-service-requests.sql). */
   requests: RequestsData;
 };
-export type OrderDetail = { order: WorkOrder; lines: ServiceLine[]; events: OrderEvent[]; machines: ServiceMachine[] };
+/** The customer as a printed estimate or work order names them. */
+export type PaperCustomer = { name: string; company: string; phone: string; email: string; address: string; tax_exempt: boolean };
+export type OrderDetail = { order: WorkOrder; lines: ServiceLine[]; events: OrderEvent[]; machines: ServiceMachine[]; customer: PaperCustomer | null };
 
 const CAP = 5000;
 /** How far back finished jobs stay on the page's list. */
@@ -60,7 +62,7 @@ export async function loadService(db: SupabaseClient, s: DealerSession): Promise
   const dealerId = s.dealer.id;
   const [or, lr, cr, tr, sr, raw, posRaw] = await Promise.all([
     db.from("fittings_service_orders").select("*").eq("dealer_id", dealerId).order("id", { ascending: false }).limit(CAP),
-    db.from("fittings_locations").select("id, name, code, active, sort").eq("dealer_id", dealerId).eq("kind", "store").order("sort").limit(200),
+    db.from("fittings_locations").select("*").eq("dealer_id", dealerId).eq("kind", "store").order("sort").limit(200),
     db.from("fittings_pos_customers").select("id, name, company, on_account, active").eq("dealer_id", dealerId).order("name").limit(CAP),
     db.from("fittings_dealer_users").select("id, name, email, disabled").eq("dealer_id", dealerId).order("name").limit(500),
     db.from("fittings_service_lines").select("order_id, amount_cents, removed_at").eq("dealer_id", dealerId).is("removed_at", null).limit(50000),
@@ -69,7 +71,8 @@ export async function loadService(db: SupabaseClient, s: DealerSession): Promise
   ]);
   const pos = readSettings(posRaw);
   const today = dayIn(pos.time_zone, new Date());
-  const shops = ((lr.data ?? []) as Array<{ id: string; name: string; code: string | null; active?: boolean }>).filter((l) => l.active !== false);
+  const shops = ((lr.data ?? []) as Array<{ id: string; name: string; code: string | null; active?: boolean; street1?: string | null; city?: string | null; state?: string | null; zip?: string | null; phone?: string | null }>).filter((l) => l.active !== false);
+  const townOf = (l: (typeof shops)[number]) => [[l.city, l.state].filter(Boolean).join(", "), l.zip].filter(Boolean).join(" ");
   const rr = shops.length ? await db.from("fittings_tax_rates").select("*").in("location_id", shops.map((l) => l.id)).limit(CAP) : { data: [] };
   const rates = readRates(rr.data);
   const base = {
@@ -78,7 +81,7 @@ export async function loadService(db: SupabaseClient, s: DealerSession): Promise
     tax_default_on: pos.tax_default_on,
     pay_kinds: pos.pay_kinds,
     allow_account: pos.allow_account,
-    locations: shops.map((l) => ({ id: l.id, name: l.name, code: l.code ?? "", rate: rateOn(rates, l.id, today)?.rate ?? null })),
+    locations: shops.map((l) => ({ id: l.id, name: l.name, code: l.code ?? "", rate: rateOn(rates, l.id, today)?.rate ?? null, street: l.street1 ?? "", town: townOf(l), phone: l.phone ?? "" })),
     team: ((tr.data ?? []) as Array<{ id: string; name: string | null; email: string; disabled?: boolean }>).filter((u) => !u.disabled).map((u) => ({ id: u.id, name: u.name || u.email })),
     customers: cr.error ? [] : ((cr.data ?? []) as Array<{ id: string; name: string; company: string | null; on_account: boolean; active?: boolean }>).filter((c) => c.active !== false).map((c) => ({ id: c.id, name: c.name, company: c.company ?? "", on_account: c.on_account === true })),
   };
@@ -108,11 +111,21 @@ async function detail(db: SupabaseClient, dealerId: string, id: number): Promise
   const lines = ((lr.data ?? []) as Payload[]).map(readServiceLine);
   const order = readOrder(or.data as Payload, lines.filter((l) => !l.removed).reduce((n, l) => n + l.amount_cents, 0));
   let machines: ServiceMachine[] = [];
+  let customer: PaperCustomer | null = null;
+  if (order.customer_id) {
+    const cr = await db.from("fittings_pos_customers").select("*").eq("dealer_id", dealerId).eq("id", order.customer_id).maybeSingle();
+    if (!cr.error && cr.data) {
+      const c = cr.data as Record<string, unknown>;
+      const t = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+      const lines = [t(c.street), [[t(c.city), t(c.state)].filter(Boolean).join(", "), t(c.zip)].filter(Boolean).join(" ")].filter(Boolean);
+      customer = { name: t(c.name) || order.customer_name, company: t(c.company), phone: t(c.phone), email: t(c.email), address: lines.length ? lines.join(", ") : t(c.address), tax_exempt: c.tax_exempt === true };
+    }
+  }
   if (order.customer_id) {
     const mr = await db.from("fittings_pos_customer_machines").select("id, make, model, year, serial, nickname, active").eq("dealer_id", dealerId).eq("customer_id", order.customer_id).limit(500);
     machines = ((mr.data ?? []) as Array<ServiceMachine & { active?: boolean }>).filter((m) => m.active !== false).map((m) => ({ id: m.id, make: m.make ?? "", model: m.model ?? "", year: m.year ?? null, serial: m.serial ?? "", nickname: m.nickname ?? "" }));
   }
-  return { order, lines, events: (er.data ?? []) as OrderEvent[], machines };
+  return { order, lines, events: (er.data ?? []) as OrderEvent[], machines, customer };
 }
 
 export async function runService(db: SupabaseClient, s: DealerSession, action: string, a: Payload, h: ServiceHelpers): Promise<Response> {
@@ -139,9 +152,12 @@ export async function runService(db: SupabaseClient, s: DealerSession, action: s
     if (!/^\d{1,4}(\.\d{1,2})?$/.test(t)) return bad("Type what an hour of labor is billed at, in dollars, like 95.");
     const rate = Math.round(Number(t) * 100);
     if (rate > RATE_MAX_CENTS) return bad("That labor rate looks too high. Check the number.");
-    const value: ServiceSettings = { labor_rate_cents: rate, tax_labor: a.tax_labor === true };
+    // The printed words are left as they are unless this save names them.
+    const printNote = typeof a.print_note === "string" ? a.print_note.replace(/\r\n/g, "\n").trim().slice(0, PRINT_NOTE_MAX) : data.settings.print_note;
+    const value: ServiceSettings = { labor_rate_cents: rate, tax_labor: a.tax_labor === true, print_note: printNote };
     await setConfig(db, serviceKey(dealerId), value);
-    await h.log("service_settings", { detail: { labor_rate_cents: rate, tax_labor: value.tax_labor } });
+    const noteOnly = printNote !== data.settings.print_note && rate === data.settings.labor_rate_cents && value.tax_labor === data.settings.tax_labor;
+    await h.log("service_settings", { detail: { labor_rate_cents: rate, tax_labor: value.tax_labor, ...(noteOnly ? { note_only: true } : {}) } });
     return json({ ok: true, result: await fresh() });
   }
 

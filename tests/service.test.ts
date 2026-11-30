@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { lineTotals, readLine, readSale, report } from "../lib/pos.ts";
 import {
-  NO_LABOR_RATE, SERVICE_DEFAULTS, daysLate, eventLine, lineFor, machineName, nextStatuses, orderRow, orderTotals, overApproved, parseHours, readOrder, readServiceLine, readServiceSettings, serviceProblem, workOrderNumber,
+  NO_LABOR_RATE, PRINT_NOTE_MAX, SERVICE_DEFAULTS, daysLate, eventLine, lineFor, machineName, nextStatuses, orderRow, orderTotals, overApproved, paperTotals, parseHours, readOrder, readServiceLine, readServiceSettings, serviceProblem, workOrderNumber,
   type ServiceLine,
 } from "../lib/service.ts";
 
 const line = (o: Partial<ServiceLine>): ServiceLine => ({ id: 1, order_id: 1, kind: "labor", description: "x", product_id: null, part_number: "", qty: 1, price_cents: 0, amount_cents: 0, taxable: false, no_charge: false, pulled: false, tech_name: "", added_by: "", created_at: "", removed: false, removed_by: "", ...o });
-const shop = { labor_rate_cents: 9500, tax_labor: false };
+const shop = { labor_rate_cents: 9500, tax_labor: false, print_note: "" };
 
 test("a work order number carries the shop's code and a W", () => {
   assert.equal(workOrderNumber("MCD", 12), "MCD-W00012");
@@ -119,7 +119,10 @@ test("another charge needs to say what it is and what it costs", () => {
 
 test("settings read safely", () => {
   assert.deepEqual(readServiceSettings(null), SERVICE_DEFAULTS);
-  assert.deepEqual(readServiceSettings({ labor_rate_cents: 9500, tax_labor: true }), { labor_rate_cents: 9500, tax_labor: true });
+  assert.deepEqual(readServiceSettings({ labor_rate_cents: 9500, tax_labor: true }), { labor_rate_cents: 9500, tax_labor: true, print_note: "" });
+  assert.equal(readServiceSettings({ print_note: "Estimates are good for 30 days." }).print_note, "Estimates are good for 30 days.");
+  assert.equal(readServiceSettings({ print_note: "x".repeat(5000) }).print_note.length, PRINT_NOTE_MAX);
+  assert.equal(readServiceSettings({ print_note: 7 }).print_note, "");
   assert.deepEqual(readServiceSettings({ labor_rate_cents: -5, tax_labor: "yes" }), SERVICE_DEFAULTS);
   assert.deepEqual(readServiceSettings({ labor_rate_cents: 99999999 }), SERVICE_DEFAULTS);
 });
@@ -175,4 +178,31 @@ test("a work order's invoice reads with its labor and other lines; a counter sal
   // The report figures tax on the taxable part only, and says what was left out.
   const r = report([s, old], "2026-11-01", "2026-11-30", "America/Chicago");
   assert.deepEqual([r.subtotal_cents, r.taxed_sales_cents, r.untaxed_lines_cents, r.tax_cents], [26550, 2800, 23750, 204]);
+});
+
+test("a printed job shows sales tax only as an estimate, and says when it is left off", () => {
+  const job = [line({ kind: "labor", amount_cents: 23750, taxable: false }), line({ id: 2, kind: "part", amount_cents: 1600, taxable: true }), line({ id: 3, kind: "part", amount_cents: 900, taxable: true, removed: true })];
+  // The shop bills with tax and has a rate: figured the way the bill will be, on the taxable lines only.
+  const taxed = paperTotals(job, true, { on: true, rate: 0.0725, exempt: false });
+  assert.equal(taxed.tax_cents, 116);
+  assert.equal(taxed.total_cents, 25466);
+  assert.equal(taxed.tax_line, "Sales tax, estimated (7.25% on $16.00)");
+  assert.equal(taxed.total_line, "Estimated total");
+  assert.equal(paperTotals(job, false, { on: true, rate: 0.0725, exempt: false }).total_line, "Total so far");
+  // Every line taxable: no need to say on how much.
+  assert.equal(paperTotals([line({ kind: "part", amount_cents: 1600, taxable: true })], true, { on: true, rate: 0.0725, exempt: false }).tax_line, "Sales tax, estimated (7.25%)");
+  // No rate, or the shop starts its bills with no tax: nothing is guessed, and the paper says the total is before tax.
+  for (const tax of [{ on: true, rate: null, exempt: false }, { on: false, rate: 0.0725, exempt: false }]) {
+    const none = paperTotals(job, true, tax);
+    assert.equal(none.tax_cents, 0);
+    assert.equal(none.total_cents, 25350);
+    assert.equal(none.tax_line, "Sales tax is not on this paper. It is figured when the job is billed");
+    assert.equal(none.total_line, "Estimated total, before sales tax");
+  }
+  assert.equal(paperTotals(job, false, { on: false, rate: null, exempt: false }).total_line, "Total so far, before sales tax");
+  // A customer on file as no sales tax.
+  const exempt = paperTotals(job, true, { on: true, rate: 0.0725, exempt: true });
+  assert.equal(exempt.tax_cents, 0);
+  assert.equal(exempt.tax_line, "No sales tax: on file for this customer");
+  assert.equal(exempt.total_line, "Estimated total");
 });

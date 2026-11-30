@@ -570,6 +570,40 @@ try {
   r = await post(K, { action: "service.invoice", id: o.id, taxed: true, payments: [{ kind: "cash", amount_cents: 25466 }] });
   check("the server refuses to bill an estimate", r.status === 409 && o.status === "estimate", JSON.stringify(r.body));
 
+  // ---- On paper: the estimate for the customer to sign, and the tech's copy for the bench.
+  Object.assign(db.fittings_locations.find((l) => l.id === MSHOP), { street1: "12 Shop Rd", phone: "217-555-0142" });
+  Object.assign(db.fittings_pos_customers.find((c) => c.id === DALE), { phone: "217-555-0177", email: "dale@example.com", street: "400 Farm Ln", city: "Sullivan", state: "IL", zip: "61951" });
+  o.note = "Customer is slow to pay";
+  const paperText = (P) => P.evaluate(() => document.querySelector(".sp")?.innerText.replace(/\s+/g, " ").trim() ?? "");
+  r = await post(K, { action: "service.settings.save", labor_rate: "95", tax_labor: false, print_note: "Not for workers" });
+  check("a worker can't change the words printed on a job", r.status === 403 && !config(`service:${MCD}`).print_note);
+  await openSv(S); await clickText("Service settings", S); await sleep(300);
+  await byLabel(S, "Your shop's own words", "Estimates are good for 30 days. Machines left more than 10 days after the work is done are charged storage.");
+  await clickText("Save service settings", S); await sleep(800);
+  check("a manager sets the shop's own printed words without touching the labor rate", config(`service:${MCD}`).print_note === "Estimates are good for 30 days. Machines left more than 10 days after the work is done are charged storage." && config(`service:${MCD}`).labor_rate_cents === 9500 && events("service_settings").at(-1).detail.note_only === true && (await sv(S)).includes("Backroad Iron does not write these for you: ask your attorney what yours should say."), JSON.stringify(config(`service:${MCD}`)));
+  r = await post(S, { action: "service.settings.save", labor_rate: "95", tax_labor: false });
+  check("a save that doesn't name the printed words leaves them alone", r.status === 200 && config(`service:${MCD}`).print_note.startsWith("Estimates are good for 30 days."));
+  await openSv(K); await clickText("Open", K); await sleep(700);
+  await clickText("Print the estimate", K); await sleep(500);
+  t = await paperText(K);
+  check("the estimate prints with the shop, the customer, the machine and what is wrong", t.startsWith("McCormick Diesel 12 Shop Rd · Sullivan, IL 61951 217-555-0142 Estimate MCD-W00012") && t.includes("Customer Dale Farmer · Farmer Farms 217-555-0177 · dale@example.com · 400 Farm Ln, Sullivan, IL 61951") && t.includes("Machine 1989 Case IH 7120 · serial JJA0012345 · 6,120 hours") && t.includes("What is wrong Hydraulics slow when warm"), t.slice(0, 500));
+  check("it lists the work and parts with prices, and the sales tax only as an estimate", t.includes("Labor: Diagnose and repair hydraulics 2.5 hr $95.00 $237.50") && t.includes("O-ring OR-5 2 $0.50 $1.00") && t.includes("Shop supplies 1 $15.00 $15.00") && t.includes("Sales tax, estimated (7.25% on $16.00) $1.16") && t.includes("Estimated total $254.66") && t.includes("This is an estimate, not a bill."), t.slice(400, 1000));
+  check("it has the OK already given, a place to sign, the shop's own words, and never the shop note", t.includes("OK already given: Dale, by phone, up to $250.00") && t.includes("Customer's OK to do this work, up to $") && t.includes("Signature") && t.includes("Date") && t.endsWith("Machines left more than 10 days after the work is done are charged storage.") && !t.includes("slow to pay") && !t.includes("Shop note"), t.slice(-400));
+  await K.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed += 1; }; });
+  await clickText("Print", K); await sleep(200);
+  const onlyPaper = await K.evaluate(() => ({ printed: window.__printed, hidden: [...document.styleSheets].some((sh) => { try { return [...sh.cssRules].some((r) => r.media?.mediaText === "print" && r.cssText.includes("body:has(.rc) *") && r.cssText.includes("visibility: hidden")); } catch { return false; } }), buttons: [...document.querySelectorAll(".pos-noprint button")].map((b) => b.innerText.trim()).join("|") }));
+  check("Print sends only the paper to the printer, and the screen says to write the signed OK down", onlyPaper.printed === 1 && onlyPaper.hidden && onlyPaper.buttons === "Print|Back to the job" && (await sv(K)).includes("When the customer signs, write down their OK on the job"), JSON.stringify(onlyPaper));
+  fit = await K.evaluate(() => ({ wide: document.documentElement.scrollWidth > window.innerWidth + 1, small: [...document.querySelectorAll(".sv button")].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 47.5).map((e) => e.innerText) }));
+  check("the estimate fits a phone screen too", !fit.wide && fit.small.length === 0, JSON.stringify(fit));
+  await K.screenshot({ path: shotPath("service-estimate-paper"), fullPage: true });
+  await clickText("Back to the job", K); await sleep(300);
+  check("back from the paper, the job is as it was", (await sv(K)).includes("Work order MCD-W00012") && (await sv(K)).includes("Print the tech's copy"));
+  await clickText("Print the tech's copy", K); await sleep(400);
+  t = await paperText(K);
+  check("the tech's copy has the job, the shop note and the customer's phone, and no prices", t.includes("Work order MCD-W00012 · tech's copy") && t.includes("Estimate") && t.includes("Customer Dale Farmer · Farmer Farms 217-555-0177") && !t.includes("dale@example.com") && t.includes("Tech and promised day Kim") && t.includes("Shop note (not for the customer) Customer is slow to pay") && !t.includes("$") && !t.includes("Signature"), t.slice(0, 600));
+  check("it lists the parts as a checklist with what is pulled, and leaves room to write", t.includes("2 × O-ring (OR-5) · NOT pulled yet") && t.includes("Parts used that aren't on this list:") && t.includes("2.5 hr · Diagnose and repair hydraulics (Kim)") && t.includes("Hours worked, and on what:") && (await K.evaluate(() => document.querySelectorAll(".sp .sp-write").length)) === 4 && (await K.evaluate(() => document.querySelectorAll(".sp .sp-box").length)) === 1, t.slice(-400));
+  await clickText("Back to the job", K); await sleep(300);
+
   // ---- Open: parts are pulled from the shelf.
   await clickText("Open the job", K); await sleep(900);
   t = await sv(K);
@@ -615,6 +649,15 @@ try {
   await clickText("Mark the work done", K); await sleep(900);
   check("the work is marked done and is ready to bill", o.status === "done" && (await sv(K)).includes("The work is marked done. It is ready to bill.") && (await sv(K)).includes("Done, ready to bill"));
 
+  await clickText("Print the work order", K); await sleep(400);
+  t = await paperText(K);
+  check("once the work is under way the paper is a work order, with what was found and done and the total so far", t.includes("Work order MCD-W00012") && !t.includes("Estimate MCD") && t.includes("What was found Worn pump seal") && t.includes("What was done Replaced the seal and flushed the system") && t.includes("Total so far $254.66") && t.includes("This is a work order, not a bill."), t.slice(0, 500));
+  await clickText("Back to the job", K); await sleep(300);
+  await S.goto("about:blank"); await S.goto(APP + "/dealer#home", { waitUntil: "networkidle0" }); await sleep(700);
+  check("Home says a finished job is waiting to be billed", (await dtile(S, "Finished job to bill")) === "1");
+  await S.evaluate(() => [...document.querySelectorAll(".home-tile")].find((x) => x.querySelector(".home-label").innerText.trim() === "Finished job to bill").click()); await sleep(900);
+  check("and the tile opens the Service tab", (await sv(S)).includes("Done, ready to bill (1)") && (await sv(S)).includes("MCD-W00012 · Dale Farmer"), (await sv(S)).slice(0, 300));
+
   // ---- Billing: an invoice on the counter.
   await clickText("Bill this job", K); await sleep(400);
   t = await sv(K);
@@ -635,6 +678,9 @@ try {
   r = await post(K, { action: "service.line.add", id: o.id, line: { kind: "labor", description: "After the fact", qty: "1" } });
   const r2 = await post(K, { action: "service.status", id: o.id, status: "open" });
   check("a billed job takes no more lines and can't be moved", r.status === 409 && r2.status === 409 && o.status === "invoiced" && jobLines(o).length === 3, JSON.stringify([r.body, r2.body]));
+
+  await S.goto("about:blank"); await S.goto(APP + "/dealer#home", { waitUntil: "networkidle0" }); await sleep(700);
+  check("once it is billed, Home has no job to bill", (await dtile(S, "Finished job to bill")) === "");
 
   // ---- The manager sees it on the counter, and voids it: the job reopens.
   await S.goto("about:blank"); await S.goto(APP + "/dealer#counter", { waitUntil: "networkidle0" }); await sleep(900);

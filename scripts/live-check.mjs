@@ -251,6 +251,19 @@ try {
       await post(M, { action: "service.save", id: jobId, complaint: "Live check: practice job", cause: "Nothing wrong", correction: "Checked it over" });
       const done = await post(M, { action: "service.status", id: jobId, status: "done" });
       det = done.body?.result?.detail;
+      // The finished job is counted on Home, and prints as a work order for the customer.
+      const toBill = await M.evaluate(async () => (await (await fetch("/api/dealer")).json())?.data?.jobs_to_bill ?? null);
+      check("Home counts the finished job as one to bill", typeof toBill === "number" && toBill >= 1, `${toBill}`);
+      await M.goto("about:blank");
+      await M.goto(`${SITE}/dealer#service`, { waitUntil: "networkidle2", timeout: 60000 });
+      await waitText(M, "Done, ready to bill");
+      await M.evaluate(() => [...document.querySelectorAll(".sv-card")].find((c) => c.innerText.includes("Live check: practice job"))?.querySelector("button")?.click());
+      await waitText(M, "Print the work order");
+      await clickText(M, "Print the work order");
+      await M.waitForSelector(".sp", { timeout: 20000 }).catch(() => {});
+      const paper = await M.evaluate(() => document.querySelector(".sp")?.innerText.replace(/\s+/g, " ").trim() ?? "");
+      check("the job prints as a work order with its labor, its part and a place to sign", paper.includes("Work order") && paper.includes("Practice labor") && paper.includes("Total so far") && paper.includes("Signature") && paper.includes("This is a work order, not a bill."), paper.slice(0, 300));
+      await shot(M, "manager-work-order-paper");
       const partCents = det?.lines?.filter((l) => l.kind === "part" && !l.removed).reduce((n, l) => n + l.amount_cents, 0) ?? 0;
       const rate = (await post(M, { action: "service.load" })).body?.result?.service?.locations?.find((l) => l.id === shop.id)?.rate ?? 0;
       const total = 14250 + partCents + Math.round(partCents * rate);

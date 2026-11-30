@@ -115,6 +115,9 @@ export default function DealerHome({
     ...(data.oversells.length
       ? [{ key: "oversold", n: data.oversells.length, label: data.oversells.length === 1 ? "Part sold past its shelf count" : "Parts sold past their shelf count", detail: manager ? "Count the bin and set the true count. Until then it can't be sold" : "Waiting on a manager to count the bin", to: "counter" as View, tone: "bad" as const }]
       : []),
+    ...(data.jobs_to_bill
+      ? [{ key: "tobill", n: data.jobs_to_bill, label: data.jobs_to_bill === 1 ? "Finished job to bill" : "Finished jobs to bill", detail: "The work is done. Bill it from the Service tab", to: "service" as View, tone: "todo" as const }]
+      : []),
     ...(data.service_requests
       ? [{ key: "requests", n: data.service_requests, label: data.service_requests === 1 ? "Service request to answer" : "Service requests to answer", detail: "Service, then Requests", to: "service" as View, tone: "todo" as const }]
       : []),

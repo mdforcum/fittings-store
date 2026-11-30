@@ -10,12 +10,13 @@ import { EXEMPT_REASONS, EXEMPT_WORDS, PAY_WORDS, money, rateText, saleNumber, t
 import type { PosData } from "@/lib/pos-server";
 import type { Machine } from "@/lib/pos-records";
 import {
-  ACTIVE, APPROVAL_WAYS, APPROVAL_WORDS, SERVICE_NOT_SET_UP, STATUS_WORDS, daysLate, eventLine, machineName, nextStatuses, orderTotals, overApproved, workOrderNumber,
+  ACTIVE, APPROVAL_WAYS, APPROVAL_WORDS, PRINT_NOTE_MAX, SERVICE_NOT_SET_UP, STATUS_WORDS, daysLate, eventLine, machineName, nextStatuses, orderTotals, overApproved, workOrderNumber,
   type ApprovalWay, type OrderStatus, type ServiceLine, type WorkOrder,
 } from "@/lib/service";
 import type { OrderDetail, ServiceData } from "@/lib/service-server";
 import { ListingSettings, Requests } from "./DealerServiceRequests";
 import Receipt from "./pos/Receipt";
+import ServicePaper, { type PaperCopy } from "./ServicePaper";
 
 type Reply = { ok: boolean; message?: string; result?: Record<string, unknown> };
 type Call = (body: Record<string, unknown>) => Promise<Reply>;
@@ -33,6 +34,7 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
   const [adding, setAdding] = useState(false);
   const [screen, setScreen] = useState<Screen>("shop");
   const [receipt, setReceipt] = useState<{ pos: PosData; sale: Sale } | null>(null);
+  const [paper, setPaper] = useState<PaperCopy | null>(null);
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
   const say: Say = (text, bad = false) => setNote({ text, bad });
 
@@ -106,6 +108,17 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
     );
   }
 
+  if (paper && open) {
+    return (
+      <section className="dc pos sv" aria-labelledby="sv-title">
+        <h2 id="sv-title" className="pos-noprint">
+          Service
+        </h2>
+        <ServicePaper d={open} svc={svc} dealerName={data.dealer.name} copy={paper} onBack={() => setPaper(null)} />
+      </section>
+    );
+  }
+
   return (
     <section className="dc pos sv" aria-labelledby="sv-title">
       <h2 id="sv-title">Service</h2>
@@ -135,6 +148,10 @@ export default function DealerService({ data, call }: { data: PortalData; call: 
           onData={take}
           say={say}
           onInvoice={(id) => void showInvoice(id)}
+          onPaper={(copy) => {
+            setNote(null);
+            setPaper(copy);
+          }}
           onBack={() => {
             setOpen(null);
             setNote(null);
@@ -234,10 +251,11 @@ function JobList({ jobs, code, today, onOpen }: { jobs: WorkOrder[]; code: (locI
 function Settings({ svc, call, onData, say }: { svc: ServiceData; call: Call; onData: (r: Record<string, unknown> | undefined) => void; say: Say }) {
   const [rate, setRate] = useState(svc.settings.labor_rate_cents ? String(svc.settings.labor_rate_cents / 100) : "");
   const [taxLabor, setTaxLabor] = useState(svc.settings.tax_labor);
+  const [printNote, setPrintNote] = useState(svc.settings.print_note);
   const [busy, setBusy] = useState(false);
   async function save() {
     setBusy(true);
-    const r = await call({ action: "service.settings.save", labor_rate: rate, tax_labor: taxLabor });
+    const r = await call({ action: "service.settings.save", labor_rate: rate, tax_labor: taxLabor, print_note: printNote });
     setBusy(false);
     if (!r.ok) return say(r.message ?? "That didn't save. Try again.", true);
     onData(r.result);
@@ -255,6 +273,11 @@ function Settings({ svc, call, onData, say }: { svc: ServiceData; call: Call; on
         Figure sales tax on labor
       </label>
       <p className="hint">Parts always have sales tax figured on them unless the bill is marked no tax. Whether labor is taxed is your call: ask your accountant if you aren&apos;t sure.</p>
+      <label>
+        Your shop&apos;s own words, printed at the bottom of every estimate and work order
+        <textarea className="field" rows={5} value={printNote} maxLength={PRINT_NOTE_MAX} onChange={(e) => setPrintNote(e.target.value)} />
+      </label>
+      <p className="hint">Shops use this for their terms, like how long an estimate is good for or storage after a job is done. Backroad Iron does not write these for you: ask your attorney what yours should say. Leave it blank to print nothing.</p>
       <button type="button" className="btn pos-main" onClick={() => void save()}>
         {busy ? "Saving…" : "Save service settings"}
       </button>
@@ -441,7 +464,7 @@ function NewJob({ svc, call, onCancel, onOpened }: { svc: ServiceData; call: Cal
 
 type Panel = null | "words" | "labor" | "part" | "other" | "approve" | "waiting" | "cancel" | "bill";
 
-function Job({ d, svc, manager, call, onData, say, onInvoice, onBack }: { d: OrderDetail; svc: ServiceData; manager: boolean; call: Call; onData: (r: Record<string, unknown> | undefined) => void; say: Say; onInvoice: (saleId: number) => void; onBack: () => void }) {
+function Job({ d, svc, manager, call, onData, say, onInvoice, onPaper, onBack }: { d: OrderDetail; svc: ServiceData; manager: boolean; call: Call; onData: (r: Record<string, unknown> | undefined) => void; say: Say; onInvoice: (saleId: number) => void; onPaper: (copy: PaperCopy) => void; onBack: () => void }) {
   const { order: o, lines, events, machines } = d;
   const [panel, setPanel] = useState<Panel>(null);
   const [busy, setBusy] = useState(false);
@@ -532,6 +555,16 @@ function Job({ d, svc, manager, call, onData, say, onInvoice, onBack }: { d: Ord
         <p className="sv-warn" role="status">
           This job is {late} {late === 1 ? "day" : "days"} past the promised day.
         </p>
+      )}
+      {working && (
+        <div className="svr-acts">
+          <button type="button" className="btn ghost" onClick={() => onPaper("customer")}>
+            {o.status === "estimate" ? "Print the estimate" : "Print the work order"}
+          </button>
+          <button type="button" className="btn ghost" onClick={() => onPaper("tech")}>
+            Print the tech&apos;s copy
+          </button>
+        </div>
       )}
 
       <h4>The job</h4>

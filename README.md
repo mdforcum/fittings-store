@@ -254,8 +254,25 @@ the parts and any other charges, the customer's OK, and the bill.
   and the app can change lines and that record only through the database's own
   functions.
 
-Not built yet: a tech's time clock, printed work orders and estimates for a
-signature, warranty claims, and a "jobs to bill" tile on Home.
+- **On paper.** A job prints two ways from its own screen, each on its own page
+  the way a receipt does. *Print the estimate* (or *the work order*, once the
+  job is open) is the customer's copy: the shop, the customer, the machine,
+  what is wrong, the work and parts with prices, what it comes to so far, an OK
+  already given, and a place to sign. *Print the tech's copy* has no prices: it
+  adds the shop's own note, lists the parts as a checklist with what is pulled,
+  and leaves room to write what was found, what was done and the hours. Nothing
+  is billed from paper, so sales tax on it is only ever an estimate: figured as
+  the bill will be when the shop bills with tax and has a rate, and otherwise
+  left off with the total marked "before sales tax". When the customer signs,
+  the OK is written down on the job as before.
+- **The shop's own words.** Service settings has a box for words printed at the
+  bottom of every estimate and work order (how long an estimate is good for,
+  storage, and so on). They are the shop's, written with its own attorney;
+  Backroad Iron supplies none.
+- **Home.** A tile counts customer jobs whose work is done and that are not
+  billed yet, and opens the Service tab.
+
+Not built yet: a tech's time clock, and warranty claims.
 
 ## The Service page: a directory of repair shops (`supabase/add-service-shops.sql`)
 

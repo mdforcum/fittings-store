@@ -63,5 +63,7 @@ test("refusals and the activity log read in plain words", () => {
   assert.equal(eventText({ action: "service_listing", user_name: "Doc", detail: { shop: "Main shop", requests: true, on_backroad: false, on_dealer_site: false } }), "Doc switched off service requests for Main shop");
   assert.equal(eventText({ action: "service_request_started", user_name: "Kim", detail: { request: "SR-00012", name: "Ann Farmer", machine: "1989 Case IH 7120" } }), "Kim wrote up service request SR-00012 from Ann Farmer as an estimate: 1989 Case IH 7120");
   assert.equal(eventText({ action: "service_request_passed", user_name: "Doc", detail: { request: "SR-00013", name: "Bo", why: "Too far" } }), "Doc passed on service request SR-00013 from Bo: Too far");
+  assert.equal(eventText({ action: "service_settings", user_name: "Doc", detail: { labor_rate_cents: 9500, tax_labor: false, note_only: true } }), "Doc changed the words printed on estimates and work orders");
+  assert.equal(eventText({ action: "service_settings", user_name: "Doc", detail: { labor_rate_cents: 9500, tax_labor: false } }), "Doc set the shop's labor rate to $95.00 an hour");
   assert.equal(eventText({ action: "mystery", user_name: "" }), "Someone: mystery");
 });

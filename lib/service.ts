@@ -33,8 +33,12 @@ export type ServiceSettings = {
   labor_rate_cents: number;
   /** New labor lines are marked to have sales tax figured on them. */
   tax_labor: boolean;
+  /** The shop's own words, printed at the bottom of every estimate and work order. */
+  print_note: string;
 };
-export const SERVICE_DEFAULTS: ServiceSettings = { labor_rate_cents: 0, tax_labor: false };
+export const SERVICE_DEFAULTS: ServiceSettings = { labor_rate_cents: 0, tax_labor: false, print_note: "" };
+/** The most the shop's own words on a printed estimate or work order can run to. */
+export const PRINT_NOTE_MAX = 1500;
 export const serviceKey = (dealerId: string) => `service:${dealerId}`;
 /** The most an hour of labor can be set to: a guard against a slipped decimal. */
 export const RATE_MAX_CENTS = 100000;
@@ -42,7 +46,7 @@ export const RATE_MAX_CENTS = 100000;
 export function readServiceSettings(raw: unknown): ServiceSettings {
   const r = (typeof raw === "object" && raw ? raw : {}) as Record<string, unknown>;
   const rate = typeof r.labor_rate_cents === "number" && Number.isInteger(r.labor_rate_cents) && r.labor_rate_cents >= 0 && r.labor_rate_cents <= RATE_MAX_CENTS ? r.labor_rate_cents : 0;
-  return { labor_rate_cents: rate, tax_labor: r.tax_labor === true };
+  return { labor_rate_cents: rate, tax_labor: r.tax_labor === true, print_note: typeof r.print_note === "string" ? r.print_note.slice(0, PRINT_NOTE_MAX) : "" };
 }
 
 // ---- Rows as the page reads them -------------------------------------------------------------
@@ -201,6 +205,32 @@ export function orderTotals(lines: ServiceLine[], taxed: boolean, rate: number |
   const taxable = taxed ? live.filter((l) => l.taxable).reduce((n, l) => n + l.amount_cents, 0) : 0;
   const tax = taxed && rate ? Math.round((taxable * Math.round(rate * 100000)) / 100000) : 0;
   return { labor_cents: labor, parts_cents: parts, other_cents: other, subtotal_cents: subtotal, taxable_cents: taxable, tax_cents: tax, total_cents: subtotal + tax };
+}
+
+/** A job on paper, for the customer: what it comes to so far, and how the sales tax line reads. */
+export type PaperTotals = OrderTotals & {
+  /** "Sales tax, estimated (7.25% on $16.00)", or why there is none on the paper. */
+  tax_line: string;
+  /** "Estimated total" on an estimate, "Total so far" on a job. */
+  total_line: string;
+};
+
+/**
+ * What a printed estimate or work order shows. Nothing is billed from this
+ * paper, so the sales tax is only ever an estimate: it is figured the way the
+ * bill will be when the shop bills with tax and has a rate, and left off (and
+ * said to be left off) otherwise. A customer on file as no sales tax gets none.
+ */
+export function paperTotals(lines: ServiceLine[], estimate: boolean, tax: { on: boolean; rate: number | null; exempt: boolean }): PaperTotals {
+  const taxed = tax.on && !tax.exempt && tax.rate !== null && tax.rate > 0;
+  const t = orderTotals(lines, taxed, tax.rate);
+  const pct = tax.rate !== null ? `${(Math.round(tax.rate * 100000) / 1000).toString()}%` : "";
+  const tax_line = tax.exempt
+    ? "No sales tax: on file for this customer"
+    : taxed
+      ? `Sales tax, estimated (${pct}${t.taxable_cents !== t.subtotal_cents ? ` on ${money(t.taxable_cents)}` : ""})`
+      : "Sales tax is not on this paper. It is figured when the job is billed";
+  return { ...t, tax_line, total_line: estimate ? (taxed || tax.exempt ? "Estimated total" : "Estimated total, before sales tax") : taxed || tax.exempt ? "Total so far" : "Total so far, before sales tax" };
 }
 
 /** True when the job has run past what the customer said yes to. */
