@@ -18,6 +18,7 @@ import { KIND_LABEL, monthName, monthOf, totals, type SettlementRow } from "@/li
 import SpaceMapper from "./admin/SpaceMapper";
 import { Toast, type ToastState } from "./ui";
 import { TEST_SHOP_NOTICE } from "@/lib/test-shop";
+import DealerTerms from "./DealerTerms";
 import DealerEquipment from "./DealerEquipment";
 import DealerService from "./DealerService";
 
@@ -720,6 +721,7 @@ export default function DealerPortal() {
           </button>
         </div>
       </header>
+      {data.terms?.ready && <DealerTerms agreement={data.terms.agreement} notice={data.terms.notice} dealerName={data.dealer.name} call={call} onDone={() => void load()} />}
       <nav className="po-tabs" aria-label="Views">
         {(
           [

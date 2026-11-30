@@ -37,6 +37,8 @@ export function whyNot(role: StaffRole, action: string, payload: Record<string, 
   if (role === "owner") return null;
   // Only the owner password manages the logins themselves; a manager may read the record.
   if (action.startsWith("staff.")) return role === "manager" && action === "staff.activity" ? null : NOT_ALLOWED;
+  // The dealer agreement and staff notice are the business's own words: the owner writes and publishes them.
+  if (action.startsWith("terms.")) return "Only the owner writes and publishes agreements.";
   if (role === "manager") return null;
   // Staff send a count; a manager answers it.
   if (action === "count.decide") return "Only a manager can approve a count.";
@@ -64,7 +66,7 @@ export function canDo(role: StaffRole, action: string, payload: Record<string, u
 }
 
 /** Back-office pages staff don't see. The server refuses their actions either way. */
-const STAFF_HIDDEN_TABS = new Set(["dealers", "statements", "settings"]);
+const STAFF_HIDDEN_TABS = new Set(["dealers", "statements", "settings", "terms"]);
 export function canSee(role: StaffRole, tab: string): boolean {
   return role !== "staff" || !STAFF_HIDDEN_TABS.has(tab);
 }

@@ -384,6 +384,30 @@ both, or neither. A new unit shows nowhere until a manager turns a switch on.
   - Another site (such as backroadiron.com) can read the same listing by calling
     `fittings_equipment_listed('backroad')` with the public key.
 
+## The dealer agreement and the staff notice (`supabase/add-terms.sql`)
+
+Two versioned documents, written by Backroad Iron in the back office (Dealers,
+Agreements; the owner password only). **The words come from Backroad Iron's
+attorney; the site supplies none.**
+
+- **Versions.** A draft can be saved, changed and thrown away. Publishing asks
+  once more, numbers it (1, 2, 3...) and from then on the version is kept
+  exactly as published: it can't be changed or deleted. A short "what changed"
+  line is shown above the words.
+- **Who is asked.** The dealer agreement: a dealership's owner accepts it for
+  the dealership; once any owner has accepted the newest version, the
+  dealership isn't asked again. The staff notice: each person with a dealer
+  login says they have read it. The dealer page shows a notice above the tabs
+  with *Read it*, the words, and *I accept this for (dealership)* or *I have
+  read this*.
+- **The record.** Each acceptance keeps the version, the person's name and
+  email, whether they accepted as an owner, and the database's time; it is kept
+  as written. A newer version published while someone is reading has to be read
+  before it can be accepted. The back office lists, per dealer, who accepted the
+  newest agreement and how many logins read the newest notice.
+- **Nothing is locked yet.** The dealer page asks; it doesn't block. Requiring
+  acceptance before using the site is a later decision.
+
 ## Environment variables
 
 The two public values are committed in `.env.production`. The secret values

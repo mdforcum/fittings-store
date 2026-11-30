@@ -175,6 +175,8 @@ export type AdminData = {
   config: AdminConfig;
   orders: Order[];
   quotes: QuoteRequest[];
+  /** The dealer agreement and staff notice: every version, and who has accepted the newest (supabase/add-terms.sql). */
+  terms: import("./terms-server").TermsAdmin;
   /** Whether requests are taken through the site (off: the Service page only lists shops). */
   service_requests_on: boolean;
   /** Requests for service people sent to dealers' shops, newest first. Empty while requests are off. */

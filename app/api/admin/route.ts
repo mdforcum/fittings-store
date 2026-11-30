@@ -50,6 +50,7 @@ import { locationShipFrom, mainLocationId } from "@/lib/operations";
 import { ActionError, dealerContacts, opsStatus, runOps } from "@/lib/operations-server";
 import { readRequest } from "@/lib/service-requests";
 import { requestsOn } from "@/lib/service-requests-server";
+import { loadTermsAdmin, runTerms } from "@/lib/terms-server";
 import { T, adminDb, env, getConfig, json, setConfig } from "@/lib/server";
 import { buyLabel, freshLabelUrl, getRates } from "@/lib/shippo";
 import { isTestShop, testShopProblem } from "@/lib/test-shop";
@@ -211,6 +212,7 @@ async function loadData(db: SupabaseClient): Promise<AdminData> {
       shipments: shippedBy.get(ord.id) ?? [],
     })),
     quotes: q.error ? [] : ((q.data ?? []) as QuoteRequest[]),
+    terms: await loadTermsAdmin(db),
     service_requests_on: requestsOn(),
     service_requests: requestsOn() ? await serviceRequestsForStaff(db) : [],
     held: heldMap(h.error ? [] : (h.data as Array<{ product_id: unknown; held: unknown }>)),
@@ -968,6 +970,12 @@ export async function POST(req: Request) {
       const problem = await staffChangePassword(me, typeof body.current === "string" ? body.current.slice(0, 200) : "", typeof body.next === "string" ? body.next.slice(0, 200) : "");
       if (problem) return json({ ok: false, message: problem }, 400);
       result = {};
+    } else if (action.startsWith("terms.")) {
+      try {
+        result = await runTerms(db, action, body, me.name);
+      } catch (e) {
+        return json({ ok: false, message: e instanceof Error ? e.message : "That didn't save. Try again." }, 400);
+      }
     } else result = action.startsWith("staff.") || action.startsWith("count.") ? await runStaff(action, body, db, me) : await run(action, body, db, origin);
     // Every change goes on the record with who made it. Look-ups don't.
     if (!isRead(action)) await logStaff(db, me, action, auditDetail(body));

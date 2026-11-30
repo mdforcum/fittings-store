@@ -1185,3 +1185,14 @@ main.center .form input, main.center .form .btn { min-height: 48px; }
 /* dealer page: the offer to put it on the home screen */
 .ih { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--rule); background: var(--surface); margin: 10px 0; }
 .ih p { margin: 0; }
+
+/* The dealer agreement and the staff notice. */
+.po-terms { display: grid; gap: 10px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--hold); border-left-width: 6px; background: var(--hold-bg); }
+.po-terms p { margin: 0; }
+.po-terms .btn { min-height: 48px; justify-self: start; }
+.terms-read { display: grid; gap: 8px; max-height: 60vh; overflow: auto; padding: 12px; border: 1px solid var(--rule); background: var(--surface); }
+.terms-read h2 { margin: 0; font: 700 1.2rem/1.3 var(--body); }
+.terms-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.terms-kind { margin-top: 16px; }
+.terms-kind .terms-body { font-family: var(--body); min-height: 260px; }
+@media print { .po-terms .inline, .po-terms > .btn { display: none; } .terms-read { max-height: none; overflow: visible; } }

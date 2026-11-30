@@ -806,7 +806,7 @@ try {
   r = await post(S, { action: "service.request.practice" }); const r4 = await post(S, { action: "service.request.start", id: waitingOne.id }); const r5 = await post(S, { action: "service.request.pass", id: waitingOne.id, why: "Requests are off" });
   check("no request can be made or answered from the dealer's side either", [r, r4, r5].every((x) => x.status === 503 && x.body.message === "Requests aren't taken through this site. Call or email the shop yourself.") && waitingOne.status === "new" && requests().length === before2, JSON.stringify([r.status, r4.status, r5.status]));
   await S.goto(APP2 + "/admin#dealers", { waitUntil: "networkidle0" }); await sleep(700);
-  check("the back office has no Service requests page while requests are off", (await S.evaluate(() => [...document.querySelectorAll(".nav-sub button")].map((b) => b.innerText.trim()).join("|"))) === "Dealers and locations|Dealer pay");
+  check("the back office has no Service requests page while requests are off", (await S.evaluate(() => [...document.querySelectorAll(".nav-sub button")].map((b) => b.innerText.trim()).join("|"))) === "Dealers and locations|Dealer pay|Agreements");
 
   // ---- The address service.<something> opens straight on this page.
   const hop = (host) => new Promise((resolve) => { const req = http.request({ host: "127.0.0.1", port: 3100, path: "/", method: "GET", headers: { Host: host } }, (res) => { res.resume(); resolve({ status: res.statusCode, to: res.headers.location ?? "" }); }); req.end(); });

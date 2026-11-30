@@ -16,6 +16,7 @@ import Machines from "./admin/Machines";
 import Orders from "./admin/Orders";
 import Quotes from "./admin/Quotes";
 import ServiceRequests from "./admin/ServiceRequests";
+import Terms from "./admin/Terms";
 import SettingsTab from "./admin/SettingsTab";
 import Statements from "./admin/Statements";
 import SpaceMapper from "./admin/SpaceMapper";
@@ -210,6 +211,7 @@ export default function Admin() {
         {data && shown === "orders" && <Orders data={data} act={act} say={say} />}
         {data && shown === "statements" && <Statements data={data} act={act} say={say} />}
         {data && shown === "quotes" && <Quotes data={data} act={act} say={say} />}
+        {data && shown === "terms" && <Terms data={data} act={act} say={say} />}
         {data && shown === "service" && data.service_requests_on && <ServiceRequests data={data} />}
         {data && shown === "service" && !data.service_requests_on && <p className="empty">Requests aren&apos;t taken through the site. The Service page lists shops with their contact details, and people reach the shop themselves.</p>}
         {data && shown === "dealers" && (
